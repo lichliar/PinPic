@@ -1,0 +1,151 @@
+import JSZip from "jszip";
+import { db, type Album, type Photo, type Pin } from "@/lib/db";
+
+/**
+ * 备份格式 version 1：
+ *   metadata.json   { app:'pinpic', version:1, exportedAt, pins, albums, photos(不含 blob) }
+ *   photos/{id}.webp|jpg    展示版
+ *   thumbs/{id}.webp|jpg    缩略图
+ * 照片已是压缩格式，ZIP 用 STORE 不再二次压缩。
+ */
+
+const BACKUP_VERSION = 1;
+
+type PhotoMeta = Omit<Photo, "blob" | "thumbBlob"> & {
+  mime: string;
+  thumbMime: string;
+};
+
+interface BackupMeta {
+  app: "pinpic";
+  version: number;
+  exportedAt: number;
+  pins: Pin[];
+  albums: Album[];
+  photos: PhotoMeta[];
+}
+
+const extOf = (mime: string) => (mime === "image/webp" ? "webp" : "jpg");
+
+export async function exportBackup(): Promise<void> {
+  const [pins, albums, photos] = await Promise.all([
+    db.pins.toArray(),
+    db.albums.toArray(),
+    db.photos.toArray(),
+  ]);
+
+  const zip = new JSZip();
+  const meta: BackupMeta = {
+    app: "pinpic",
+    version: BACKUP_VERSION,
+    exportedAt: Date.now(),
+    pins,
+    albums,
+    photos: photos.map(({ blob, thumbBlob, ...rest }) => ({
+      ...rest,
+      mime: blob.type,
+      thumbMime: thumbBlob.type,
+    })),
+  };
+  zip.file("metadata.json", JSON.stringify(meta, null, 2));
+
+  for (const p of photos) {
+    zip.file(`photos/${p.id}.${extOf(p.blob.type)}`, p.blob);
+    zip.file(`thumbs/${p.id}.${extOf(p.thumbBlob.type)}`, p.thumbBlob);
+  }
+
+  const blob = await zip.generateAsync({ type: "blob", compression: "STORE" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `pinpic-backup-${new Date().toISOString().slice(0, 10)}.zip`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+export interface ImportResult {
+  pins: number;
+  photos: number;
+  albums: number;
+}
+
+/** 导入备份：与现有数据合并；id 冲突时重新生成并重映射所有引用 */
+export async function importBackup(file: File): Promise<ImportResult> {
+  const zip = await JSZip.loadAsync(file);
+  const metaFile = zip.file("metadata.json");
+  if (!metaFile) throw new Error("不是有效的 Pinpic 备份（缺少 metadata.json）");
+
+  const meta = JSON.parse(await metaFile.async("string")) as BackupMeta;
+  if (meta.app !== "pinpic") throw new Error("不是 Pinpic 的备份文件");
+  if (meta.version > BACKUP_VERSION) {
+    throw new Error(`备份版本（v${meta.version}）高于当前应用支持的版本，请升级应用`);
+  }
+
+  // 冲突检测与 id 重映射
+  const [existingPinIds, existingPhotoIds, existingAlbumIds] = await Promise.all([
+    db.pins.toArray().then((a) => new Set(a.map((p) => p.id))),
+    db.photos.toArray().then((a) => new Set(a.map((p) => p.id))),
+    db.albums.toArray().then((a) => new Set(a.map((p) => p.id))),
+  ]);
+
+  const pinIdMap = new Map<string, string>();
+  const photoIdMap = new Map<string, string>();
+  const albumIdMap = new Map<string, string>();
+  const remapId = (id: string, existing: Set<string>, map: Map<string, string>): string => {
+    if (!map.has(id)) map.set(id, existing.has(id) ? crypto.randomUUID() : id);
+    return map.get(id)!;
+  };
+  const remapNullable = (id: string | null, existing: Set<string>, map: Map<string, string>) =>
+    id === null ? null : remapId(id, existing, map);
+
+  const findBlob = async (dir: "photos" | "thumbs", oldId: string, mime: string) => {
+    const f = zip.file(`${dir}/${oldId}.${extOf(mime)}`);
+    if (!f) throw new Error(`备份文件缺少 ${dir}/${oldId} 的图片数据`);
+    return f.async("blob");
+  };
+
+  const pins: Pin[] = meta.pins.map((p) => ({
+    ...p,
+    id: remapId(p.id, existingPinIds, pinIdMap),
+    albumId: remapNullable(p.albumId, existingAlbumIds, albumIdMap),
+  }));
+  const albums: Album[] = meta.albums.map((a) => ({
+    ...a,
+    id: remapId(a.id, existingAlbumIds, albumIdMap),
+    coverPhotoId: a.coverPhotoId
+      ? remapId(a.coverPhotoId, existingPhotoIds, photoIdMap)
+      : undefined,
+  }));
+  const photos: Photo[] = await Promise.all(
+    meta.photos.map(async ({ mime, thumbMime, ...rest }) => ({
+      ...rest,
+      id: remapId(rest.id, existingPhotoIds, photoIdMap),
+      pinId: remapNullable(rest.pinId, existingPinIds, pinIdMap),
+      albumId: remapNullable(rest.albumId, existingAlbumIds, albumIdMap),
+      blob: await findBlob("photos", rest.id, mime),
+      thumbBlob: await findBlob("thumbs", rest.id, thumbMime),
+    })),
+  );
+
+  await db.transaction("rw", db.pins, db.photos, db.albums, async () => {
+    await db.albums.bulkAdd(albums);
+    await db.pins.bulkAdd(pins);
+    await db.photos.bulkAdd(photos);
+  });
+
+  return { pins: pins.length, photos: photos.length, albums: albums.length };
+}
+
+/** 浏览器存储用量（用于工具栏展示） */
+export async function getStorageUsage(): Promise<{ usedMB: number; quotaMB: number } | null> {
+  try {
+    const est = await navigator.storage?.estimate?.();
+    if (!est?.quota) return null;
+    return {
+      usedMB: Math.round((est.usage ?? 0) / 1024 / 1024),
+      quotaMB: Math.round(est.quota / 1024 / 1024),
+    };
+  } catch {
+    return null;
+  }
+}
