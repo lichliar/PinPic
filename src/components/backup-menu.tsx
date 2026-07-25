@@ -36,10 +36,18 @@ export function BackupMenu() {
   return (
     <>
       <DropdownMenu>
+        {/* 下拉 trigger 与 Tooltip 的 render 组合在 Base UI 下不可靠，用 aria-label 代替 */}
         <DropdownMenuTrigger
-          render={<Button variant="ghost" size="sm" disabled={busy} aria-label="备份" />}
+          render={
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              disabled={busy}
+              aria-label="备份与存储"
+            />
+          }
         >
-          <Archive /> 备份
+          <Archive />
         </DropdownMenuTrigger>
         <DropdownMenuContent>
           <DropdownMenuItem

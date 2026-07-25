@@ -64,3 +64,14 @@ export async function assignPinToAlbum(pinId: string, albumId: string | null): P
     await db.photos.where("pinId").equals(pinId).modify({ albumId });
   });
 }
+
+/** 删除图钉：其照片退回待定位（pinId/albumId 置空），照片本身保留 */
+export async function deletePin(pinId: string): Promise<void> {
+  await db.transaction("rw", db.pins, db.photos, async () => {
+    await db.photos
+      .where("pinId")
+      .equals(pinId)
+      .modify({ pinId: null, albumId: null });
+    await db.pins.delete(pinId);
+  });
+}

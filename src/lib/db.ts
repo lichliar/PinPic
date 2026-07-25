@@ -41,10 +41,44 @@ export interface Album {
   createdAt: number;
 }
 
+/** 自由标记点：不带照片的文字标注 */
+export interface MapNote {
+  id: string;
+  lng: number;
+  lat: number;
+  text: string;
+  color: string;
+  createdAt: number;
+}
+
+/** 路线：有序的途经点快照坐标（不引用图钉，图钉拖动不影响路线） */
+export interface TravelRoute {
+  id: string;
+  name: string;
+  color: string;
+  waypoints: [number, number][];
+  createdAt: number;
+}
+
+/** 绘制图形：线条 / 多边形区域（coordinates 为闭合环当 kind=polygon） */
+export interface Drawing {
+  id: string;
+  kind: "line" | "polygon";
+  coordinates: [number, number][];
+  color: string;
+  name?: string;
+  /** 终点箭头（仅 kind=line 有意义；非索引字段，不需要 schema 升级） */
+  arrow?: boolean;
+  createdAt: number;
+}
+
 export class PinpicDB extends Dexie {
   pins!: Table<Pin, string>;
   photos!: Table<Photo, string>;
   albums!: Table<Album, string>;
+  notes!: Table<MapNote, string>;
+  routes!: Table<TravelRoute, string>;
+  drawings!: Table<Drawing, string>;
 
   constructor() {
     super("pinpic");
@@ -53,6 +87,12 @@ export class PinpicDB extends Dexie {
       pins: "id, albumId, createdAt",
       photos: "id, pinId, albumId, takenAt",
       albums: "id, createdAt",
+    });
+    // v2：标注三件套（纯新增表，无需 upgrade）
+    this.version(2).stores({
+      notes: "id, createdAt",
+      routes: "id, createdAt",
+      drawings: "id, createdAt",
     });
   }
 }

@@ -2,8 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Supercluster from "supercluster";
-import type { Feature, Point } from "geojson";
-import { MapPin } from "lucide-react";
+import { MapPin, Trash2 } from "lucide-react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { db, type Photo } from "@/lib/db";
 import {
@@ -14,28 +13,33 @@ import {
 } from "@/components/ui/map";
 import { PhotoThumb } from "@/components/photo-thumb";
 import { Button } from "@/components/ui/button";
+import { deletePin } from "@/lib/pins";
 import { useAppStore } from "@/store/app-store";
+import {
+  buildClusterIndex,
+  filterPinsByAlbum,
+  groupPhotosByPin,
+  newestFirst,
+  type ClusterOrPoint,
+  type PointProps,
+} from "@/lib/clusters";
 import { cn } from "@/lib/utils";
 
 const dateFmt = new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium" });
 
-interface PointProps {
-  pinId: string;
-  count: number;
-  coverId: string;
-}
-
-type PinFeature = Feature<Point, PointProps>;
-type ClusterOrPoint =
-  | Feature<Point, Supercluster.ClusterProperties>
-  | PinFeature;
-
-function newestFirst(photos: Photo[]) {
-  return [...photos].sort((a, b) => b.takenAt - a.takenAt);
+/** 删除图钉（照片退回待定位），弹窗内共用 */
+function useDeletePin() {
+  const selectPin = useAppStore((s) => s.selectPin);
+  return async (pinId: string) => {
+    if (!window.confirm("删除这个图钉？其照片会退回待定位，不会被删除。")) return;
+    await deletePin(pinId);
+    selectPin(null);
+  };
 }
 
 function PinPopup({ photos }: { photos: Photo[] }) {
   const openLightbox = useAppStore((s) => s.openLightbox);
+  const onDeletePin = useDeletePin();
   const sorted = newestFirst(photos);
   const cover = sorted[0];
   return (
@@ -48,9 +52,21 @@ function PinPopup({ photos }: { photos: Photo[] }) {
           </p>
           <p className="text-sm font-medium">共 {photos.length} 张</p>
         </div>
-        <Button size="sm" variant="secondary" onClick={() => openLightbox(cover.id)}>
-          查看
-        </Button>
+        <div className="flex items-center gap-1">
+          {cover.pinId && (
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label="删除图钉"
+              onClick={() => onDeletePin(cover.pinId!)}
+            >
+              <Trash2 className="text-destructive" />
+            </Button>
+          )}
+          <Button size="sm" variant="secondary" onClick={() => openLightbox(cover.id)}>
+            查看
+          </Button>
+        </div>
       </div>
     </div>
   );
@@ -64,46 +80,20 @@ export function PhotoMarkers() {
   const activeAlbumId = useAppStore((s) => s.activeAlbumId);
   const selectedPinId = useAppStore((s) => s.selectedPinId);
   const selectPin = useAppStore((s) => s.selectPin);
+  const onDeletePin = useDeletePin();
 
-  const photosByPin = useMemo(() => {
-    const map = new Map<string, Photo[]>();
-    for (const photo of photos ?? []) {
-      if (!photo.pinId) continue;
-      const list = map.get(photo.pinId) ?? [];
-      list.push(photo);
-      map.set(photo.pinId, list);
-    }
-    return map;
-  }, [photos]);
+  const photosByPin = useMemo(() => groupPhotosByPin(photos ?? []), [photos]);
 
   const visiblePins = useMemo(
-    () =>
-      (pins ?? []).filter(
-        (p) => activeAlbumId === "all" || p.albumId === activeAlbumId,
-      ),
+    () => filterPinsByAlbum(pins ?? [], activeAlbumId),
     [pins, activeAlbumId],
   );
 
   // 有照片的图钉进入聚类索引；空图钉（manual）直接渲染小图标
-  const index = useMemo(() => {
-    const pts: PinFeature[] = [];
-    for (const pin of visiblePins) {
-      const pinPhotos = photosByPin.get(pin.id);
-      if (!pinPhotos?.length) continue;
-      pts.push({
-        type: "Feature",
-        properties: {
-          pinId: pin.id,
-          count: pinPhotos.length,
-          coverId: newestFirst(pinPhotos)[0].id,
-        },
-        geometry: { type: "Point", coordinates: [pin.lng, pin.lat] },
-      });
-    }
-    const sc = new Supercluster<PointProps>({ radius: 60, maxZoom: 16 });
-    sc.load(pts);
-    return sc;
-  }, [visiblePins, photosByPin]);
+  const index = useMemo(
+    () => buildClusterIndex(visiblePins, photosByPin),
+    [visiblePins, photosByPin],
+  );
 
   const [clusters, setClusters] = useState<ClusterOrPoint[]>([]);
 
@@ -237,7 +227,17 @@ export function PhotoMarkers() {
           </MarkerContent>
           <MarkerPopup closeButton>
             <div className="w-44 rounded-lg border bg-popover p-3 text-sm shadow-md">
-              <p className="font-medium">空图钉</p>
+              <div className="flex items-center justify-between gap-2">
+                <p className="font-medium">空图钉</p>
+                <Button
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label="删除图钉"
+                  onClick={() => onDeletePin(pin.id)}
+                >
+                  <Trash2 className="text-destructive" />
+                </Button>
+              </div>
               <p className="mt-1 text-xs text-muted-foreground">
                 选中它后点击「上传照片」，或从待定位托盘拖照片过来
               </p>

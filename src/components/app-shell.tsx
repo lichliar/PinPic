@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ImagePlus, MapPinPlus } from "lucide-react";
+import { ImagePlus } from "lucide-react";
 import { Map, MapControls } from "@/components/ui/map";
 import { Button } from "@/components/ui/button";
 import {
@@ -10,9 +10,7 @@ import {
   SidebarHeader,
   SidebarInset,
   SidebarProvider,
-  SidebarTrigger,
 } from "@/components/ui/sidebar";
-import { ThemeToggle } from "@/components/theme-toggle";
 import { PhotoMarkers } from "@/components/photo-markers";
 import { PhotoLightbox } from "@/components/photo-lightbox";
 import { PinDraft } from "@/components/pin-draft";
@@ -20,9 +18,15 @@ import { MapClickHandler, MapController } from "@/components/map-controller";
 import { Timeline } from "@/components/sidebar/timeline";
 import { UnlocatedTray } from "@/components/sidebar/unlocated-tray";
 import { AlbumFilter } from "@/components/sidebar/album-filter";
-import { BackupMenu } from "@/components/backup-menu";
 import { EmptyState } from "@/components/empty-state";
+import { TopToolbar } from "@/components/top-toolbar";
+import { NoteMarkers } from "@/components/note-markers";
+import { RouteLayer } from "@/components/route-layer";
+import { DraftOverlay, DrawingLayer } from "@/components/drawing-layer";
+import { ExportDialog } from "@/components/export-dialog";
 import { ingestFiles } from "@/lib/photo-ingest";
+import { finishDraft, MIN_POINTS } from "@/lib/marks";
+import { basemapStyles } from "@/lib/basemaps";
 import { useAppStore } from "@/store/app-store";
 import { cn } from "@/lib/utils";
 
@@ -32,9 +36,35 @@ export default function AppShell() {
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
 
   const addingPin = useAppStore((s) => s.addingPin);
-  const setAddingPin = useAppStore((s) => s.setAddingPin);
   const placingPhotoId = useAppStore((s) => s.placingPhotoId);
-  const setPlacingPhotoId = useAppStore((s) => s.setPlacingPhotoId);
+  const activeTool = useAppStore((s) => s.activeTool);
+  const draftCoords = useAppStore((s) => s.draftCoords);
+  const popDraftCoord = useAppStore((s) => s.popDraftCoord);
+  const basemap = useAppStore((s) => s.basemap);
+
+  // 放置/取点模式的提示条文案
+  const toolHint = addingPin
+    ? "点击地图任意位置创建图钉"
+    : placingPhotoId
+      ? "点击地图放置这张照片"
+      : activeTool === "note"
+        ? "点击地图放置标记"
+        : activeTool === "route"
+          ? "点击地图添加途经点，双击或点「完成」结束"
+          : activeTool === "drawLine"
+            ? "点击地图取点画线，双击或点「完成」结束"
+            : activeTool === "drawPolygon"
+              ? "点击地图取点画区域，双击或点「完成」结束"
+              : null;
+  const minPoints =
+    activeTool && activeTool !== "note" ? MIN_POINTS[activeTool] : 0;
+
+  const cancelMode = useCallback(() => {
+    const s = useAppStore.getState();
+    if (s.activeTool) s.setActiveTool(null);
+    else if (s.addingPin) s.setAddingPin(false);
+    else if (s.placingPhotoId) s.setPlacingPhotoId(null);
+  }, []);
 
   const handleFiles = useCallback(async (fileList: FileList | File[]) => {
     const files = [...fileList].filter(
@@ -87,47 +117,56 @@ export default function AppShell() {
         <div
           className={cn(
             "relative h-full w-full",
-            (addingPin || placingPhotoId) &&
+            (addingPin || placingPhotoId || activeTool) &&
               "[&_.maplibregl-canvas]:cursor-crosshair!",
           )}
         >
-          <Map className="h-full w-full" center={[108, 34]} zoom={3}>
+          <Map
+            className="h-full w-full"
+            center={[108, 34]}
+            zoom={3}
+            styles={basemapStyles(basemap)}
+          >
             <MapControls position="bottom-right" showZoom showCompass />
             <MapController />
             <MapClickHandler />
             <PhotoMarkers />
             <PinDraft />
+            <NoteMarkers />
+            <RouteLayer />
+            <DrawingLayer />
+            <DraftOverlay />
+            <ExportDialog />
           </Map>
 
-          {/* 顶部工具栏 */}
-          <div className="absolute top-3 left-3 z-10 flex items-center gap-1 rounded-lg border bg-background/90 p-1 shadow-sm backdrop-blur">
-            <span className="px-2 text-sm font-semibold">Pinpic</span>
-            <Button variant="ghost" size="sm" onClick={() => inputRef.current?.click()}>
-              <ImagePlus /> 上传照片
-            </Button>
-            <Button
-              variant={addingPin ? "secondary" : "ghost"}
-              size="sm"
-              onClick={() => setAddingPin(!addingPin)}
-            >
-              <MapPinPlus /> 添加图钉
-            </Button>
-            <BackupMenu />
-            <ThemeToggle />
-            <SidebarTrigger />
-          </div>
+          {/* 工具栏（底部居中，与顶部提示条错开） */}
+          <TopToolbar onUpload={() => inputRef.current?.click()} />
 
-          {/* 放置模式提示条 */}
-          {(addingPin || placingPhotoId) && (
+          {/* 放置/取点模式提示条 */}
+          {toolHint && (
             <div className="absolute top-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-full border bg-background/90 px-4 py-1.5 text-sm shadow-sm backdrop-blur">
-              {addingPin ? "点击地图任意位置创建图钉" : "点击地图放置这张照片"}
-              <Button
-                variant="ghost"
-                size="xs"
-                onClick={() =>
-                  addingPin ? setAddingPin(false) : setPlacingPhotoId(null)
-                }
-              >
+              {toolHint}
+              {activeTool && activeTool !== "note" && (
+                <>
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    disabled={draftCoords.length === 0}
+                    onClick={popDraftCoord}
+                  >
+                    撤销点
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    disabled={draftCoords.length < minPoints}
+                    onClick={() => finishDraft()}
+                  >
+                    完成
+                  </Button>
+                </>
+              )}
+              <Button variant="ghost" size="xs" onClick={cancelMode}>
                 取消
               </Button>
             </div>
@@ -158,9 +197,9 @@ export default function AppShell() {
             </div>
           )}
 
-          {/* 上传进度 */}
+          {/* 上传进度（工具栏在底部居中，进度条放它上方） */}
           {progress && (
-            <div className="absolute bottom-4 left-1/2 z-10 -translate-x-1/2 rounded-full border bg-background/90 px-4 py-2 text-sm shadow-sm backdrop-blur">
+            <div className="absolute bottom-16 left-1/2 z-10 -translate-x-1/2 rounded-full border bg-background/90 px-4 py-2 text-sm shadow-sm backdrop-blur">
               正在处理 {progress.done} / {progress.total} 张照片…
             </div>
           )}

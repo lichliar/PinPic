@@ -1,15 +1,25 @@
 import JSZip from "jszip";
-import { db, type Album, type Photo, type Pin } from "@/lib/db";
+import {
+  db,
+  type Album,
+  type Drawing,
+  type MapNote,
+  type Photo,
+  type Pin,
+  type TravelRoute,
+} from "@/lib/db";
 
 /**
- * 备份格式 version 1：
- *   metadata.json   { app:'pinpic', version:1, exportedAt, pins, albums, photos(不含 blob) }
+ * 备份格式 version 2：
+ *   metadata.json   { app:'pinpic', version:2, exportedAt, pins, albums,
+ *                     photos(不含 blob), notes, routes, drawings }
  *   photos/{id}.webp|jpg    展示版
  *   thumbs/{id}.webp|jpg    缩略图
  * 照片已是压缩格式，ZIP 用 STORE 不再二次压缩。
+ * v1 → v2：新增 notes/routes/drawings；导入 v1 备份时三者缺省为空。
  */
 
-const BACKUP_VERSION = 1;
+const BACKUP_VERSION = 2;
 
 type PhotoMeta = Omit<Photo, "blob" | "thumbBlob"> & {
   mime: string;
@@ -23,15 +33,21 @@ interface BackupMeta {
   pins: Pin[];
   albums: Album[];
   photos: PhotoMeta[];
+  notes?: MapNote[];
+  routes?: TravelRoute[];
+  drawings?: Drawing[];
 }
 
 const extOf = (mime: string) => (mime === "image/webp" ? "webp" : "jpg");
 
 export async function exportBackup(): Promise<void> {
-  const [pins, albums, photos] = await Promise.all([
+  const [pins, albums, photos, notes, routes, drawings] = await Promise.all([
     db.pins.toArray(),
     db.albums.toArray(),
     db.photos.toArray(),
+    db.notes.toArray(),
+    db.routes.toArray(),
+    db.drawings.toArray(),
   ]);
 
   const zip = new JSZip();
@@ -46,6 +62,9 @@ export async function exportBackup(): Promise<void> {
       mime: blob.type,
       thumbMime: thumbBlob.type,
     })),
+    notes,
+    routes,
+    drawings,
   };
   zip.file("metadata.json", JSON.stringify(meta, null, 2));
 
@@ -67,6 +86,9 @@ export interface ImportResult {
   pins: number;
   photos: number;
   albums: number;
+  notes: number;
+  routes: number;
+  drawings: number;
 }
 
 /** 导入备份：与现有数据合并；id 冲突时重新生成并重映射所有引用 */
@@ -82,15 +104,22 @@ export async function importBackup(file: File): Promise<ImportResult> {
   }
 
   // 冲突检测与 id 重映射
-  const [existingPinIds, existingPhotoIds, existingAlbumIds] = await Promise.all([
-    db.pins.toArray().then((a) => new Set(a.map((p) => p.id))),
-    db.photos.toArray().then((a) => new Set(a.map((p) => p.id))),
-    db.albums.toArray().then((a) => new Set(a.map((p) => p.id))),
-  ]);
+  const [existingPinIds, existingPhotoIds, existingAlbumIds, existingNoteIds, existingRouteIds, existingDrawingIds] =
+    await Promise.all([
+      db.pins.toArray().then((a) => new Set(a.map((p) => p.id))),
+      db.photos.toArray().then((a) => new Set(a.map((p) => p.id))),
+      db.albums.toArray().then((a) => new Set(a.map((p) => p.id))),
+      db.notes.toArray().then((a) => new Set(a.map((p) => p.id))),
+      db.routes.toArray().then((a) => new Set(a.map((p) => p.id))),
+      db.drawings.toArray().then((a) => new Set(a.map((p) => p.id))),
+    ]);
 
   const pinIdMap = new Map<string, string>();
   const photoIdMap = new Map<string, string>();
   const albumIdMap = new Map<string, string>();
+  const noteIdMap = new Map<string, string>();
+  const routeIdMap = new Map<string, string>();
+  const drawingIdMap = new Map<string, string>();
   const remapId = (id: string, existing: Set<string>, map: Map<string, string>): string => {
     if (!map.has(id)) map.set(id, existing.has(id) ? crypto.randomUUID() : id);
     return map.get(id)!;
@@ -127,13 +156,41 @@ export async function importBackup(file: File): Promise<ImportResult> {
     })),
   );
 
-  await db.transaction("rw", db.pins, db.photos, db.albums, async () => {
-    await db.albums.bulkAdd(albums);
-    await db.pins.bulkAdd(pins);
-    await db.photos.bulkAdd(photos);
-  });
+  // v1 备份没有这三张表，缺省为空
+  const notes: MapNote[] = (meta.notes ?? []).map((n) => ({
+    ...n,
+    id: remapId(n.id, existingNoteIds, noteIdMap),
+  }));
+  const routes: TravelRoute[] = (meta.routes ?? []).map((r) => ({
+    ...r,
+    id: remapId(r.id, existingRouteIds, routeIdMap),
+  }));
+  const drawings: Drawing[] = (meta.drawings ?? []).map((d) => ({
+    ...d,
+    id: remapId(d.id, existingDrawingIds, drawingIdMap),
+  }));
 
-  return { pins: pins.length, photos: photos.length, albums: albums.length };
+  await db.transaction(
+    "rw",
+    [db.pins, db.photos, db.albums, db.notes, db.routes, db.drawings],
+    async () => {
+      await db.albums.bulkAdd(albums);
+      await db.pins.bulkAdd(pins);
+      await db.photos.bulkAdd(photos);
+      await db.notes.bulkAdd(notes);
+      await db.routes.bulkAdd(routes);
+      await db.drawings.bulkAdd(drawings);
+    },
+  );
+
+  return {
+    pins: pins.length,
+    photos: photos.length,
+    albums: albums.length,
+    notes: notes.length,
+    routes: routes.length,
+    drawings: drawings.length,
+  };
 }
 
 /** 浏览器存储用量（用于工具栏展示） */
