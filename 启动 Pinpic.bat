@@ -12,10 +12,15 @@ where node >nul 2>nul || (
   exit /b 1
 )
 
-cd /d "%~dp0pinpic" 2>nul || (
-  echo [X] 找不到 pinpic 目录（请保持本脚本与 pinpic 文件夹在同一级）
-  pause
-  exit /b 1
+rem 兼容两种放置方式：脚本在仓库根目录内，或与仓库文件夹同级
+if exist "%~dp0package.json" (
+  cd /d "%~dp0"
+) else (
+  cd /d "%~dp0pinpic" 2>nul || (
+    echo [X] 找不到项目目录（请把本脚本放在 pinpic 仓库根目录内，或与 pinpic 文件夹同级）
+    pause
+    exit /b 1
+  )
 )
 
 set PORT=3000

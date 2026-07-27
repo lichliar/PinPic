@@ -34,7 +34,12 @@ export async function placePhotoOnMap(
       };
       await db.pins.add(pin);
     }
-    await db.photos.update(photoId, { pinId: pin.id, albumId: pin.albumId });
+    // 照片已有分组时保留自己的 albumId，否则继承图钉的相册
+    const photo = await db.photos.get(photoId);
+    await db.photos.update(photoId, {
+      pinId: pin.id,
+      albumId: photo?.albumId ?? pin.albumId,
+    });
   });
 }
 
@@ -65,13 +70,10 @@ export async function assignPinToAlbum(pinId: string, albumId: string | null): P
   });
 }
 
-/** 删除图钉：其照片退回待定位（pinId/albumId 置空），照片本身保留 */
+/** 删除图钉：其照片退回待定位（pinId 置空，照片级分组 albumId 保留），照片本身保留 */
 export async function deletePin(pinId: string): Promise<void> {
   await db.transaction("rw", db.pins, db.photos, async () => {
-    await db.photos
-      .where("pinId")
-      .equals(pinId)
-      .modify({ pinId: null, albumId: null });
+    await db.photos.where("pinId").equals(pinId).modify({ pinId: null });
     await db.pins.delete(pinId);
   });
 }

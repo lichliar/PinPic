@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Archive, ArchiveRestore, Download, Upload } from "lucide-react";
+import { Archive, ArchiveRestore, Download, FileCode, ImagePlus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -10,14 +10,20 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { exportBackup, getStorageUsage } from "@/lib/backup";
-import { importBackupAsWorkspace, runImportWithPrompts } from "@/lib/import-ui";
+import { exportHtmlViewer } from "@/lib/export-html";
+import { importBackupAsWorkspace } from "@/lib/import-ui";
+import { ingestFiles } from "@/lib/photo-ingest";
 
-/** 工具栏备份菜单：导出/导入 ZIP + 存储用量展示 */
+/** 工具栏备份菜单：导出/导入 + 存储用量展示 */
 export function BackupMenu() {
-  const inputRef = useRef<HTMLInputElement>(null);
-  /** 本次文件选择走哪种导入：合并进当前空间 / 导入为新工作区 */
-  const importModeRef = useRef<"merge" | "workspace">("merge");
+  const photoInputRef = useRef<HTMLInputElement>(null);
+  const zipInputRef = useRef<HTMLInputElement>(null);
   const [usage, setUsage] = useState<{ usedMB: number; quotaMB: number } | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -25,15 +31,25 @@ export function BackupMenu() {
     getStorageUsage().then(setUsage);
   }, []);
 
-  async function handleImport(file: File) {
+  /** 导入新照片：走与工具栏上传相同的管线，合并进当前空间 */
+  async function handlePhotos(files: File[]) {
+    if (!files.length) return;
     setBusy(true);
     try {
-      if (importModeRef.current === "workspace") {
-        await importBackupAsWorkspace(file);
-      } else {
-        const result = await runImportWithPrompts(file);
-        if (result) setUsage(await getStorageUsage());
-      }
+      const result = await ingestFiles(files);
+      window.alert(
+        `导入完成：${result.placed} 张已定位、${result.unlocated} 张未定位、${result.skipped} 张跳过`,
+      );
+      setUsage(await getStorageUsage());
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleImportZip(file: File) {
+    setBusy(true);
+    try {
+      await importBackupAsWorkspace(file);
     } finally {
       setBusy(false);
     }
@@ -42,19 +58,26 @@ export function BackupMenu() {
   return (
     <>
       <DropdownMenu>
-        {/* 下拉 trigger 与 Tooltip 的 render 组合在 Base UI 下不可靠，用 aria-label 代替 */}
-        <DropdownMenuTrigger
-          render={
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              disabled={busy}
-              aria-label="备份与存储"
-            />
-          }
-        >
-          <Archive />
-        </DropdownMenuTrigger>
+        {/* Tooltip.Trigger 嵌套 render 组合 DropdownMenuTrigger（Base UI 官方组合方式） */}
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <DropdownMenuTrigger
+                render={
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    disabled={busy}
+                    aria-label="备份与存储"
+                  />
+                }
+              />
+            }
+          >
+            <Archive />
+          </TooltipTrigger>
+          <TooltipContent>备份与存储</TooltipContent>
+        </Tooltip>
         <DropdownMenuContent>
           <DropdownMenuItem
             disabled={busy}
@@ -67,25 +90,32 @@ export function BackupMenu() {
               }
             }}
           >
-            <Download /> 导出备份（ZIP）
+            <Download /> 保存（导出 ZIP）
           </DropdownMenuItem>
           <DropdownMenuItem
             disabled={busy}
-            onClick={() => {
-              importModeRef.current = "merge";
-              inputRef.current?.click();
+            onClick={async () => {
+              setBusy(true);
+              try {
+                await exportHtmlViewer();
+              } finally {
+                setBusy(false);
+              }
             }}
           >
-            <Upload /> 导入备份（合并到当前空间）…
+            <FileCode /> 导出 HTML 查看器
           </DropdownMenuItem>
           <DropdownMenuItem
             disabled={busy}
-            onClick={() => {
-              importModeRef.current = "workspace";
-              inputRef.current?.click();
-            }}
+            onClick={() => photoInputRef.current?.click()}
           >
-            <ArchiveRestore /> 导入备份为新工作区…
+            <ImagePlus /> 导入新的图片（合并到当前空间）…
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            disabled={busy}
+            onClick={() => zipInputRef.current?.click()}
+          >
+            <ArchiveRestore /> 打开 ZIP 备份…
           </DropdownMenuItem>
           {usage && (
             <>
@@ -98,13 +128,24 @@ export function BackupMenu() {
         </DropdownMenuContent>
       </DropdownMenu>
       <input
-        ref={inputRef}
+        ref={photoInputRef}
+        type="file"
+        accept="image/*"
+        multiple
+        className="hidden"
+        onChange={(e) => {
+          if (e.target.files) handlePhotos([...e.target.files]);
+          e.target.value = "";
+        }}
+      />
+      <input
+        ref={zipInputRef}
         type="file"
         accept=".zip,application/zip"
         className="hidden"
         onChange={(e) => {
           const file = e.target.files?.[0];
-          if (file) handleImport(file);
+          if (file) handleImportZip(file);
           e.target.value = "";
         }}
       />

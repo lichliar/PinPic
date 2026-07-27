@@ -11,7 +11,8 @@ import {
 } from "@/lib/geo";
 import {
   buildClusterIndex,
-  filterPinsByAlbum,
+  filterHiddenGroups,
+  filterVisiblePins,
   groupPhotosByPin,
   type ClusterOrPoint,
   type PointProps,
@@ -304,7 +305,8 @@ export async function renderViewportToCanvas(
   mainMap: MapLibreGL.Map,
   opts: {
     ratio: number;
-    activeAlbumId: string | "all";
+    /** 地图上被隐藏的分组，导出与屏幕所见一致 */
+    hiddenGroupIds: Set<string>;
     /** 标注显示开关，与屏幕上的 DOM 标签一致 */
     showRouteOrder: boolean;
     showRouteLength: boolean;
@@ -381,8 +383,15 @@ export async function renderViewportToCanvas(
       db.routes.toArray(),
       db.drawings.toArray(),
     ]);
-    const visiblePins = filterPinsByAlbum(pins, opts.activeAlbumId);
-    const photosByPin = groupPhotosByPin(photos);
+    // 与屏幕端一致：被隐藏分组的照片不导出，图钉显隐同一套规则
+    const photosByPin = groupPhotosByPin(
+      filterHiddenGroups(photos, opts.hiddenGroupIds),
+    );
+    const visiblePins = filterVisiblePins(
+      pins,
+      photosByPin,
+      groupPhotosByPin(photos),
+    );
     const photoById = new Map(photos.map((p) => [p.id, p]));
 
     // 聚类：与屏幕同一套参数（点集 + 整数 zoom 决定结果，bounds 只过滤），
@@ -491,9 +500,46 @@ export async function renderViewportToCanvas(
       drawPinDrop(ctx, x, y + 6 * scale, 16 * scale, colors.primary);
     }
 
-    // 3) 笔记：水滴形 pin，anchor=bottom，project 点是尖端
+    // 3) 笔记：图钉类画水滴形 pin（anchor=bottom，project 点是尖端）；
+    //    文字类直接画文字（anchor=center，白色描边对应屏幕端 textShadow 光晕）
     for (const note of notes) {
       const { x, y } = project([note.lng, note.lat]);
+      if (note.kind === "text") {
+        const label = note.text.trim() || "文字";
+        if (!inView(x, y, 80 * scale)) continue;
+        ctx.save();
+        ctx.font = `bold ${(note.fontSize ?? 14) * scale}px ${note.fontFamily ?? FONT_STACK}`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        if (note.bgColor) {
+          // 背景圆角矩形，padding 对应屏幕端 px-1.5 py-0.5
+          const w = ctx.measureText(label).width;
+          const h = (note.fontSize ?? 14) * scale;
+          const padX = 6 * scale;
+          const padY = 2 * scale;
+          ctx.globalAlpha = note.bgOpacity ?? 1;
+          ctx.fillStyle = note.bgColor;
+          ctx.beginPath();
+          ctx.roundRect(
+            x - w / 2 - padX,
+            y - h / 2 - padY,
+            w + padX * 2,
+            h + padY * 2,
+            6 * scale,
+          );
+          ctx.fill();
+          ctx.globalAlpha = 1;
+        } else {
+          // 无背景时用白色描边作光晕（对应屏幕端 textShadow）
+          ctx.lineWidth = 3 * scale;
+          ctx.strokeStyle = "#fff";
+          ctx.strokeText(label, x, y);
+        }
+        ctx.fillStyle = note.color;
+        ctx.fillText(label, x, y);
+        ctx.restore();
+        continue;
+      }
       if (!inView(x, y, NOTE_PIN_HEIGHT * scale)) continue;
       drawPinDrop(ctx, x, y, NOTE_PIN_HEIGHT * scale, note.color);
     }

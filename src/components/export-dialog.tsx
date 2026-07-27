@@ -52,7 +52,7 @@ export function ExportDialog() {
         const state = useAppStore.getState();
         const res = await renderViewportToCanvas(map, {
           ratio: r,
-          activeAlbumId: state.activeAlbumId,
+          hiddenGroupIds: state.hiddenGroupIds,
           showRouteOrder: state.showRouteOrder,
           showRouteLength: state.showRouteLength,
           showPolygonArea: state.showPolygonArea,

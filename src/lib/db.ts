@@ -1,5 +1,6 @@
 import Dexie, { type Table } from "dexie";
 import { currentDbName, processPendingDeletes } from "@/lib/workspaces";
+import { markDirty } from "@/lib/dirty";
 
 /** 图钉：地图上的锚点，一个图钉可挂多张照片 */
 export interface Pin {
@@ -49,6 +50,18 @@ export interface MapNote {
   lat: number;
   text: string;
   color: string;
+  /** 渲染形态：缺省 pin（图钉图标，悬停看文字）；text 为纯文字标注，文字直接常显在地图上。
+   *  非索引字段，不需要 schema 升级（同 Drawing.arrow） */
+  kind?: "pin" | "text";
+  /** 以下文字样式仅 kind="text" 有意义，均为非索引字段 */
+  /** 字号 px，缺省 14 */
+  fontSize?: number;
+  /** CSS font-family，缺省（null/undefined）为系统无衬线 */
+  fontFamily?: string | null;
+  /** 背景色 hex，缺省（null/undefined）为无背景 */
+  bgColor?: string | null;
+  /** 背景不透明度 0–1，缺省 1 */
+  bgOpacity?: number;
   createdAt: number;
 }
 
@@ -102,3 +115,11 @@ export class PinpicDB extends Dexie {
 // 打开当前库之前，先清理"删除当前工作区"时登记的待删数据库
 processPendingDeletes();
 export const db = new PinpicDB(currentDbName());
+
+// 任何表的增删改都标记未保存更改（lib/dirty.ts），用于退出/切换时的保存提示。
+// 只挂在单例上：导入到新工作区用的是独立 PinpicDB 实例，不会误标脏。
+for (const table of [db.pins, db.photos, db.albums, db.notes, db.routes, db.drawings]) {
+  table.hook("creating", () => markDirty());
+  table.hook("updating", () => markDirty());
+  table.hook("deleting", () => markDirty());
+}

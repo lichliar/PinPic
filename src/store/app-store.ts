@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import type { BasemapId } from "@/lib/basemaps";
+import { UNGROUPED } from "@/lib/clusters";
 
 export interface FlyToRequest {
   center: [number, number];
@@ -9,8 +10,8 @@ export interface FlyToRequest {
   seq: number;
 }
 
-/** 地图标注工具：标记点 / 画路线 / 画线 / 画区域 */
-export type DrawTool = "note" | "route" | "drawLine" | "drawPolygon";
+/** 地图标注工具：标记点 / 文字标注 / 画路线 / 画线 / 画区域 */
+export type DrawTool = "note" | "text" | "route" | "drawLine" | "drawPolygon";
 
 /** 端点编辑中的已有标注（双击进入，Esc/点击空白退出） */
 export interface EditingMark {
@@ -21,7 +22,13 @@ export interface EditingMark {
 interface AppState {
   selectedPinId: string | null;
   lightboxPhotoId: string | null;
-  activeAlbumId: string | "all";
+  /**
+   * 时间线/待定位托盘的相册筛选：UNGROUPED（"ungrouped"）或相册 id。
+   * 只驱动侧栏列表，不影响地图；地图显隐由 hiddenGroupIds 控制。
+   */
+  activeAlbumId: string;
+  /** 地图上被隐藏的分组（"ungrouped" 表示未分组照片；会话内状态，不持久化） */
+  hiddenGroupIds: Set<string>;
   /** 添加图钉模式（十字光标） */
   addingPin: boolean;
   /** 已点击、等待确认的草稿图钉位置 */
@@ -36,6 +43,10 @@ interface AppState {
   editingNoteId: string | null;
   /** 端点编辑中的已有路线/绘制（与取点/建钉/放置互斥） */
   editingMark: EditingMark | null;
+  /** 批量选择模式：时间线/待定位托盘多选照片以批量分组 */
+  selecting: boolean;
+  /** 已选中的照片 id 集合（会话内状态，不持久化） */
+  selectedPhotoIds: Set<string>;
   flyTo: FlyToRequest | null;
   /** 导出截图对话框 */
   exportDialogOpen: boolean;
@@ -50,7 +61,8 @@ interface AppState {
 
   selectPin: (id: string | null) => void;
   openLightbox: (photoId: string | null) => void;
-  setActiveAlbum: (id: string | "all") => void;
+  setActiveAlbum: (id: string) => void;
+  toggleGroupHidden: (id: string) => void;
   setAddingPin: (adding: boolean) => void;
   setDraftPinLngLat: (v: { lng: number; lat: number } | null) => void;
   setPlacingPhotoId: (id: string | null) => void;
@@ -59,6 +71,11 @@ interface AppState {
   popDraftCoord: () => void;
   setEditingNoteId: (id: string | null) => void;
   setEditingMark: (v: EditingMark | null) => void;
+  setSelecting: (on: boolean) => void;
+  togglePhotoSelected: (id: string) => void;
+  /** 把一组照片并入选择（全选当前筛选 / Shift 连选） */
+  selectPhotos: (ids: string[]) => void;
+  clearSelection: () => void;
   requestFlyTo: (center: [number, number], zoom?: number) => void;
   setExportDialogOpen: (open: boolean) => void;
   setBasemap: (id: BasemapId) => void;
@@ -74,7 +91,8 @@ export const useAppStore = create<AppState>()(
     (set) => ({
       selectedPinId: null,
       lightboxPhotoId: null,
-      activeAlbumId: "all",
+      activeAlbumId: UNGROUPED,
+      hiddenGroupIds: new Set<string>(),
       addingPin: false,
       draftPinLngLat: null,
       placingPhotoId: null,
@@ -82,6 +100,8 @@ export const useAppStore = create<AppState>()(
       draftCoords: [],
       editingNoteId: null,
       editingMark: null,
+      selecting: false,
+      selectedPhotoIds: new Set<string>(),
       flyTo: null,
       exportDialogOpen: false,
       basemap: "carto",
@@ -92,6 +112,13 @@ export const useAppStore = create<AppState>()(
       selectPin: (id) => set({ selectedPinId: id }),
       openLightbox: (photoId) => set({ lightboxPhotoId: photoId }),
       setActiveAlbum: (id) => set({ activeAlbumId: id }),
+      toggleGroupHidden: (id) =>
+        set((s) => {
+          const next = new Set(s.hiddenGroupIds);
+          if (next.has(id)) next.delete(id);
+          else next.add(id);
+          return { hiddenGroupIds: next };
+        }),
       setAddingPin: (adding) =>
         set(
           adding
@@ -150,6 +177,18 @@ export const useAppStore = create<AppState>()(
               }
             : { editingMark: null },
         ),
+      setSelecting: (on) =>
+        set(on ? { selecting: true } : { selecting: false, selectedPhotoIds: new Set<string>() }),
+      togglePhotoSelected: (id) =>
+        set((s) => {
+          const next = new Set(s.selectedPhotoIds);
+          if (next.has(id)) next.delete(id);
+          else next.add(id);
+          return { selectedPhotoIds: next };
+        }),
+      selectPhotos: (ids) =>
+        set((s) => ({ selectedPhotoIds: new Set([...s.selectedPhotoIds, ...ids]) })),
+      clearSelection: () => set({ selectedPhotoIds: new Set<string>() }),
       requestFlyTo: (center, zoom) =>
         set({ flyTo: { center, zoom, seq: ++flyToSeq } }),
       setExportDialogOpen: (open) => set({ exportDialogOpen: open }),

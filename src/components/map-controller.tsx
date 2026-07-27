@@ -67,8 +67,8 @@ export function MapClickHandler() {
         s.setDraftPinLngLat({ lng: e.lngLat.lng, lat: e.lngLat.lat });
         return;
       }
-      if (s.activeTool === "note") {
-        createNoteAt(e.lngLat.lng, e.lngLat.lat);
+      if (s.activeTool === "note" || s.activeTool === "text") {
+        createNoteAt(e.lngLat.lng, e.lngLat.lat, s.activeTool === "text" ? "text" : "pin");
         return;
       }
       if (s.activeTool) {
@@ -87,13 +87,13 @@ export function MapClickHandler() {
     // 双击：取点中结束取点；命中已有路线/绘制进入端点编辑；否则缩放
     function onDblClick(e: MapMouseEvent) {
       const s = useAppStore.getState();
-      if (s.activeTool && s.activeTool !== "note") {
+      if (s.activeTool && s.activeTool !== "note" && s.activeTool !== "text") {
         e.preventDefault();
         // 双击附带的重复取点在 finishDraft 内去重
         finishDraft();
         return;
       }
-      if (s.activeTool === "note") return;
+      if (s.activeTool === "note" || s.activeTool === "text") return;
       e.preventDefault();
       const hit = findEditableMark(m, [e.point.x, e.point.y]);
       if (hit) {

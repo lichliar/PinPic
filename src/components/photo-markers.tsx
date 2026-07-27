@@ -17,7 +17,8 @@ import { deletePin } from "@/lib/pins";
 import { useAppStore } from "@/store/app-store";
 import {
   buildClusterIndex,
-  filterPinsByAlbum,
+  filterHiddenGroups,
+  filterVisiblePins,
   groupPhotosByPin,
   newestFirst,
   type ClusterOrPoint,
@@ -41,29 +42,52 @@ function PinPopup({ photos }: { photos: Photo[] }) {
   const openLightbox = useAppStore((s) => s.openLightbox);
   const onDeletePin = useDeletePin();
   const sorted = newestFirst(photos);
-  const cover = sorted[0];
+  const [index, setIndex] = useState(0);
+  const current = sorted[Math.min(index, sorted.length - 1)];
   return (
     <div className="w-52 overflow-hidden rounded-lg border bg-popover shadow-md">
-      <PhotoThumb photo={cover} className="h-32 w-full object-cover" />
+      <PhotoThumb photo={current} className="h-32 w-full object-cover" />
+      {sorted.length > 1 && (
+        <div className="flex gap-1 overflow-x-auto border-b p-1.5">
+          {sorted.map((photo, i) => (
+            <button
+              key={photo.id}
+              type="button"
+              aria-label={`第 ${i + 1} 张`}
+              onClick={() => setIndex(i)}
+              className={cn(
+                "shrink-0 overflow-hidden rounded transition-opacity",
+                i === index
+                  ? "ring-2 ring-primary"
+                  : "opacity-60 hover:opacity-100",
+              )}
+            >
+              <PhotoThumb photo={photo} className="size-10 object-cover" />
+            </button>
+          ))}
+        </div>
+      )}
       <div className="flex items-center justify-between gap-2 p-2.5">
         <div>
           <p className="text-xs text-muted-foreground">
-            {dateFmt.format(new Date(cover.takenAt))}
+            {dateFmt.format(new Date(current.takenAt))}
           </p>
-          <p className="text-sm font-medium">共 {photos.length} 张</p>
+          <p className="text-sm font-medium">
+            {sorted.length > 1 ? `第 ${index + 1} / ${sorted.length} 张` : "共 1 张"}
+          </p>
         </div>
         <div className="flex items-center gap-1">
-          {cover.pinId && (
+          {current.pinId && (
             <Button
               size="icon-sm"
               variant="ghost"
               aria-label="删除图钉"
-              onClick={() => onDeletePin(cover.pinId!)}
+              onClick={() => onDeletePin(current.pinId!)}
             >
               <Trash2 className="text-destructive" />
             </Button>
           )}
-          <Button size="sm" variant="secondary" onClick={() => openLightbox(cover.id)}>
+          <Button size="sm" variant="secondary" onClick={() => openLightbox(current.id)}>
             查看
           </Button>
         </div>
@@ -77,16 +101,22 @@ export function PhotoMarkers() {
   const { map } = useMap();
   const pins = useLiveQuery(() => db.pins.toArray(), []);
   const photos = useLiveQuery(() => db.photos.toArray(), []);
-  const activeAlbumId = useAppStore((s) => s.activeAlbumId);
+  const hiddenGroupIds = useAppStore((s) => s.hiddenGroupIds);
   const selectedPinId = useAppStore((s) => s.selectedPinId);
   const selectPin = useAppStore((s) => s.selectPin);
   const onDeletePin = useDeletePin();
 
-  const photosByPin = useMemo(() => groupPhotosByPin(photos ?? []), [photos]);
+  const allPhotosByPin = useMemo(() => groupPhotosByPin(photos ?? []), [photos]);
+
+  // 地图显隐按分组控制：被隐藏分组的照片不进聚类，count/cover 只统计可见照片
+  const photosByPin = useMemo(
+    () => groupPhotosByPin(filterHiddenGroups(photos ?? [], hiddenGroupIds)),
+    [photos, hiddenGroupIds],
+  );
 
   const visiblePins = useMemo(
-    () => filterPinsByAlbum(pins ?? [], activeAlbumId),
-    [pins, activeAlbumId],
+    () => filterVisiblePins(pins ?? [], photosByPin, allPhotosByPin),
+    [pins, photosByPin, allPhotosByPin],
   );
 
   // 有照片的图钉进入聚类索引；空图钉（manual）直接渲染小图标

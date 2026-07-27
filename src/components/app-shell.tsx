@@ -18,6 +18,7 @@ import { MapClickHandler, MapController } from "@/components/map-controller";
 import { Timeline } from "@/components/sidebar/timeline";
 import { UnlocatedTray } from "@/components/sidebar/unlocated-tray";
 import { AlbumFilter } from "@/components/sidebar/album-filter";
+import { SelectionBar } from "@/components/sidebar/selection-bar";
 import { WorkspaceSwitcher } from "@/components/sidebar/workspace-switcher";
 import { EmptyState } from "@/components/empty-state";
 import { TopToolbar } from "@/components/top-toolbar";
@@ -28,6 +29,7 @@ import { ExportDialog } from "@/components/export-dialog";
 import { ingestFiles } from "@/lib/photo-ingest";
 import { finishDraft, MIN_POINTS } from "@/lib/marks";
 import { basemapStyles } from "@/lib/basemaps";
+import { isDirty } from "@/lib/dirty";
 import { useAppStore } from "@/store/app-store";
 import { cn } from "@/lib/utils";
 
@@ -43,6 +45,8 @@ export default function AppShell() {
   const draftCoords = useAppStore((s) => s.draftCoords);
   const popDraftCoord = useAppStore((s) => s.popDraftCoord);
   const basemap = useAppStore((s) => s.basemap);
+  const selecting = useAppStore((s) => s.selecting);
+  const setSelecting = useAppStore((s) => s.setSelecting);
 
   // 切到 3D 底图时倾斜视角显示 3D 建筑，切走时恢复平视（参考 mapcn 文档示例）
   useEffect(() => {
@@ -59,15 +63,19 @@ export default function AppShell() {
       ? "点击地图放置这张照片"
       : activeTool === "note"
         ? "点击地图放置标记"
-        : activeTool === "route"
+        : activeTool === "text"
+          ? "点击地图放置文字"
+          : activeTool === "route"
           ? "点击地图添加途经点，双击或点「完成」结束"
           : activeTool === "drawLine"
             ? "点击地图取点画线，双击或点「完成」结束"
             : activeTool === "drawPolygon"
               ? "点击地图取点画区域，双击或点「完成」结束"
               : null;
-  const minPoints =
-    activeTool && activeTool !== "note" ? MIN_POINTS[activeTool] : 0;
+  // note/text 是单击创建，其余工具需要取点
+  const pickingPoints =
+    activeTool && activeTool !== "note" && activeTool !== "text";
+  const minPoints = pickingPoints ? MIN_POINTS[activeTool] : 0;
 
   const cancelMode = useCallback(() => {
     const s = useAppStore.getState();
@@ -92,6 +100,16 @@ export default function AppShell() {
     } finally {
       setProgress(null);
     }
+  }, []);
+
+  // 有未保存更改时，关闭/刷新页面给出浏览器原生提示（beforeunload 无法执行异步导出，
+  // 只能警告；应用内的离开路径由工作区切换器的保存对话框处理）
+  useEffect(() => {
+    function onBeforeUnload(e: BeforeUnloadEvent) {
+      if (isDirty()) e.preventDefault();
+    }
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
   }, []);
 
   // 全窗口拖放上传：必须 preventDefault，否则浏览器会直接打开图片
@@ -157,7 +175,7 @@ export default function AppShell() {
           {toolHint && (
             <div className="absolute top-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-full border bg-background/90 px-4 py-1.5 text-sm shadow-sm backdrop-blur">
               {toolHint}
-              {activeTool && activeTool !== "note" && (
+              {pickingPoints && (
                 <>
                   <Button
                     variant="ghost"
@@ -223,7 +241,16 @@ export default function AppShell() {
       <Sidebar side="right">
         <SidebarHeader className="border-b px-3 py-2.5">
           <WorkspaceSwitcher />
-          <span className="text-sm font-semibold">照片时间线</span>
+          <span className="flex items-center justify-between">
+            <span className="text-sm font-semibold">照片时间线</span>
+            <Button
+              variant={selecting ? "secondary" : "ghost"}
+              size="sm"
+              onClick={() => setSelecting(!selecting)}
+            >
+              {selecting ? "取消选择" : "选择"}
+            </Button>
+          </span>
           <AlbumFilter />
         </SidebarHeader>
         <SidebarContent>
@@ -232,6 +259,7 @@ export default function AppShell() {
             <Timeline />
           </div>
         </SidebarContent>
+        <SelectionBar />
       </Sidebar>
     </SidebarProvider>
   );

@@ -9,8 +9,12 @@ export const MIN_POINTS: Record<"route" | "drawLine" | "drawPolygon", number> = 
   drawPolygon: 3,
 };
 
-/** 在指定位置创建自由标记点，并打开编辑弹窗 */
-export async function createNoteAt(lng: number, lat: number): Promise<void> {
+/** 在指定位置创建自由标记点，并打开编辑弹窗；kind="text" 时创建纯文字标注 */
+export async function createNoteAt(
+  lng: number,
+  lat: number,
+  kind: "pin" | "text" = "pin",
+): Promise<void> {
   const id = crypto.randomUUID();
   await db.notes.add({
     id,
@@ -18,6 +22,8 @@ export async function createNoteAt(lng: number, lat: number): Promise<void> {
     lat,
     text: "",
     color: DEFAULT_MARK_COLOR,
+    // pin 是缺省形态，不写字段，保持旧数据形态
+    ...(kind === "text" ? { kind } : {}),
     createdAt: Date.now(),
   });
   const s = useAppStore.getState();
@@ -32,7 +38,7 @@ export async function createNoteAt(lng: number, lat: number): Promise<void> {
 export async function finishDraft(): Promise<boolean> {
   const s = useAppStore.getState();
   const tool = s.activeTool;
-  if (!tool || tool === "note") return false;
+  if (!tool || tool === "note" || tool === "text") return false;
   // 双击结束会先触发两次 click 取点，去掉末尾的重复点
   const raw = s.draftCoords;
   const points = raw.filter(

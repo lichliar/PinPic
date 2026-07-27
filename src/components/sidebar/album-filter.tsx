@@ -2,9 +2,10 @@
 
 import { useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { MoreHorizontal, Pencil, Plus, Trash2 } from "lucide-react";
+import { Eye, EyeOff, MoreHorizontal, Pencil, Plus, Trash2 } from "lucide-react";
 import { db, type Album } from "@/lib/db";
 import { createAlbum, deleteAlbum, renameAlbum } from "@/lib/albums";
+import { UNGROUPED } from "@/lib/clusters";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -23,7 +24,7 @@ import { Input } from "@/components/ui/input";
 import { useAppStore } from "@/store/app-store";
 import { cn } from "@/lib/utils";
 
-function AlbumFormDialog({
+export function AlbumFormDialog({
   open,
   onOpenChange,
   title,
@@ -78,48 +79,67 @@ function AlbumFormDialog({
   );
 }
 
-/** 相册筛选 chips：全部 / 各相册 / 新建，相册自带重命名和删除菜单 */
+/** 相册筛选 chips：未分组 / 各相册 / 新建；chips 只筛选时间线，眼睛开关控制地图显隐 */
 export function AlbumFilter() {
   const albums = useLiveQuery(() => db.albums.orderBy("createdAt").toArray(), []);
   const activeAlbumId = useAppStore((s) => s.activeAlbumId);
   const setActiveAlbum = useAppStore((s) => s.setActiveAlbum);
+  const hiddenGroupIds = useAppStore((s) => s.hiddenGroupIds);
+  const toggleGroupHidden = useAppStore((s) => s.toggleGroupHidden);
 
   const [creating, setCreating] = useState(false);
   const [renaming, setRenaming] = useState<Album | null>(null);
 
+  const chipClass = (active: boolean, hidden: boolean) =>
+    cn(
+      "rounded-full border px-3 py-1 text-xs transition-colors",
+      active
+        ? "border-primary bg-primary text-primary-foreground"
+        : "bg-background text-muted-foreground hover:text-foreground",
+      hidden && "opacity-50",
+    );
+
+  const eyeButton = (groupId: string, label: string) => {
+    const hidden = hiddenGroupIds.has(groupId);
+    return (
+      <button
+        aria-label={hidden ? `在地图上显示${label}` : `在地图上隐藏${label}`}
+        title={hidden ? `在地图上显示${label}` : `在地图上隐藏${label}`}
+        onClick={() => toggleGroupHidden(groupId)}
+        className="ml-0.5 rounded-full p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+      >
+        {hidden ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+      </button>
+    );
+  };
+
   return (
     <div className="flex items-center gap-1.5 overflow-x-auto px-3 py-2">
-      <button
-        onClick={() => setActiveAlbum("all")}
-        className={cn(
-          "shrink-0 rounded-full border px-3 py-1 text-xs transition-colors",
-          activeAlbumId === "all"
-            ? "border-primary bg-primary text-primary-foreground"
-            : "bg-background text-muted-foreground hover:text-foreground",
-        )}
-      >
-        全部
-      </button>
+      <span className="flex shrink-0 items-center">
+        <button
+          onClick={() => setActiveAlbum(UNGROUPED)}
+          className={chipClass(activeAlbumId === UNGROUPED, hiddenGroupIds.has(UNGROUPED))}
+        >
+          未分组
+        </button>
+        {eyeButton(UNGROUPED, "未分组照片")}
+      </span>
 
       {albums?.map((album) => (
         <span key={album.id} className="flex shrink-0 items-center">
           <button
             onClick={() => setActiveAlbum(album.id)}
-            className={cn(
-              "rounded-full border px-3 py-1 text-xs transition-colors",
-              activeAlbumId === album.id
-                ? "border-primary bg-primary text-primary-foreground"
-                : "bg-background text-muted-foreground hover:text-foreground",
-            )}
+            className={chipClass(activeAlbumId === album.id, hiddenGroupIds.has(album.id))}
           >
             {album.name}
           </button>
+          {eyeButton(album.id, `「${album.name}」`)}
           <DropdownMenu>
             <DropdownMenuTrigger
               render={
                 <button
                   aria-label={`相册 ${album.name} 更多操作`}
-                  className="-ml-2 rounded-full p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+                  className="ml-0.5 rounded-full p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
                 />
               }
             >
@@ -133,7 +153,7 @@ export function AlbumFilter() {
                 variant="destructive"
                 onClick={async () => {
                   if (window.confirm(`删除相册「${album.name}」？照片和图钉会保留，仅解除分组。`)) {
-                    if (activeAlbumId === album.id) setActiveAlbum("all");
+                    if (activeAlbumId === album.id) setActiveAlbum(UNGROUPED);
                     await deleteAlbum(album.id);
                   }
                 }}

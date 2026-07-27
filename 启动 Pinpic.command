@@ -2,11 +2,16 @@
 # Pinpic 一键启动 —— 双击即可运行开发服务器并打开浏览器
 # 如需放到桌面：右键 → 制作替身，把替身拖到桌面即可
 
-cd "$(dirname "$0")/pinpic" || {
-  echo "❌ 找不到 pinpic 目录（请保持本脚本与 pinpic 文件夹在同一级）"
-  read -r -p "按回车退出…"
-  exit 1
-}
+# 兼容两种放置方式：脚本在仓库根目录内，或与仓库文件夹同级
+if [ -f "$(dirname "$0")/package.json" ]; then
+  cd "$(dirname "$0")"
+else
+  cd "$(dirname "$0")/pinpic" || {
+    echo "❌ 找不到项目目录（请把本脚本放在 pinpic 仓库根目录内，或与 pinpic 文件夹同级）"
+    read -r -p "按回车退出…"
+    exit 1
+  }
+fi
 
 PORT=3000
 

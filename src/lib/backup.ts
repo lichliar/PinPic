@@ -9,6 +9,8 @@ import {
   type PinpicDB,
   type TravelRoute,
 } from "@/lib/db";
+import { clearDirty } from "@/lib/dirty";
+import { getCurrentWorkspace } from "@/lib/workspaces";
 
 /**
  * 备份格式 version 2：
@@ -41,6 +43,7 @@ interface BackupMeta {
 
 const extOf = (mime: string) => (mime === "image/webp" ? "webp" : "jpg");
 
+/** 导出（保存）当前工作区为 ZIP：文件名即工作区名；导出成功视为已保存，清除脏标记 */
 export async function exportBackup(): Promise<void> {
   const [pins, albums, photos, notes, routes, drawings] = await Promise.all([
     db.pins.toArray(),
@@ -78,9 +81,10 @@ export async function exportBackup(): Promise<void> {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = `pinpic-backup-${new Date().toISOString().slice(0, 10)}.zip`;
+  a.download = `${getCurrentWorkspace().name}.zip`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  clearDirty();
 }
 
 export interface ImportResult {

@@ -13,6 +13,7 @@ import {
   Route,
   SlidersHorizontal,
   Spline,
+  Type,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -53,6 +54,38 @@ function ToolButton({
             size="icon-sm"
             aria-label={label}
             onClick={onClick}
+          />
+        }
+      >
+        {children}
+      </TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+/** 下拉菜单的图标按钮：Tooltip.Trigger 嵌套 render 组合 DropdownMenuTrigger（Base UI 官方组合方式） */
+function MenuToolButton({
+  label,
+  active,
+  children,
+}: {
+  label: string;
+  active?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <DropdownMenuTrigger
+            render={
+              <Button
+                variant={active ? "secondary" : "ghost"}
+                size="icon-sm"
+                aria-label={label}
+              />
+            }
           />
         }
       >
@@ -110,29 +143,26 @@ export function TopToolbar({ onUpload }: { onUpload: () => void }) {
         <MapPinned />
       </ToolButton>
       <ToolButton
+        label="添加文字"
+        active={activeTool === "text"}
+        onClick={() => toggleTool("text")}
+      >
+        <Type />
+      </ToolButton>
+      <ToolButton
         label="画路线"
         active={activeTool === "route"}
         onClick={() => toggleTool("route")}
       >
         <Route />
       </ToolButton>
-      {/* 下拉 trigger 与 Tooltip 的 render 组合在 Base UI 下不可靠，用 aria-label 代替 */}
       <DropdownMenu>
-        <DropdownMenuTrigger
-          render={
-            <Button
-              variant={
-                activeTool === "drawLine" || activeTool === "drawPolygon"
-                  ? "secondary"
-                  : "ghost"
-              }
-              size="icon-sm"
-              aria-label="绘制工具"
-            />
-          }
+        <MenuToolButton
+          label="绘制工具"
+          active={activeTool === "drawLine" || activeTool === "drawPolygon"}
         >
           <PencilRuler />
-        </DropdownMenuTrigger>
+        </MenuToolButton>
         <DropdownMenuContent>
           <DropdownMenuItem onClick={() => toggleTool("drawLine")}>
             <Spline /> 画线
@@ -144,13 +174,9 @@ export function TopToolbar({ onUpload }: { onUpload: () => void }) {
       </DropdownMenu>
       {/* 底图切换：默认 Carto 跟随主题，OSM / 卫星为栅格 */}
       <DropdownMenu>
-        <DropdownMenuTrigger
-          render={
-            <Button variant="ghost" size="icon-sm" aria-label="切换底图" />
-          }
-        >
+        <MenuToolButton label="切换底图">
           <Layers />
-        </DropdownMenuTrigger>
+        </MenuToolButton>
         {/* 菜单默认锁定为 trigger 宽度（图标按钮很窄），w-auto 放开让文字一行显示 */}
         <DropdownMenuContent className="w-auto whitespace-nowrap">
           {BASEMAPS.map((b) => (
@@ -165,13 +191,9 @@ export function TopToolbar({ onUpload }: { onUpload: () => void }) {
       </DropdownMenu>
       {/* 标注显示开关：序号/长度/面积，屏幕与导出图保持一致 */}
       <DropdownMenu>
-        <DropdownMenuTrigger
-          render={
-            <Button variant="ghost" size="icon-sm" aria-label="标注显示选项" />
-          }
-        >
+        <MenuToolButton label="标注显示选项">
           <SlidersHorizontal />
-        </DropdownMenuTrigger>
+        </MenuToolButton>
         <DropdownMenuContent className="w-auto whitespace-nowrap">
           <DropdownMenuItem onClick={() => setShowRouteOrder(!showRouteOrder)}>
             <Check className={showRouteOrder ? "opacity-100" : "opacity-0"} />
@@ -200,7 +222,10 @@ export function TopToolbar({ onUpload }: { onUpload: () => void }) {
       </ToolButton>
       <BackupMenu />
       <ThemeToggle />
-      <SidebarTrigger />
+      <Tooltip>
+        <TooltipTrigger render={<SidebarTrigger aria-label="切换侧栏" />} />
+        <TooltipContent>切换侧栏</TooltipContent>
+      </Tooltip>
     </div>
   );
 }

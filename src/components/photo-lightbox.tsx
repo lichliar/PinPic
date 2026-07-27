@@ -23,7 +23,7 @@ import { useAppStore } from "@/store/app-store";
 const dateFmt = new Intl.DateTimeFormat("zh-CN", { dateStyle: "long" });
 const timeFmt = new Intl.DateTimeFormat("zh-CN", { timeStyle: "short" });
 
-/** 把当前照片所属图钉分配到相册（级联到图钉下所有照片） */
+/** 把当前照片所属图钉分配到相册（级联到图钉下所有照片）；显示的是当前照片自己的分组 */
 function AlbumAssign({ photo }: { photo: Photo }) {
   const albums = useLiveQuery(() => db.albums.orderBy("createdAt").toArray(), []);
   const pin = useLiveQuery(
@@ -33,7 +33,7 @@ function AlbumAssign({ photo }: { photo: Photo }) {
 
   if (!photo.pinId || !pin) return null;
 
-  const currentAlbum = albums?.find((a) => a.id === pin.albumId);
+  const currentAlbum = albums?.find((a) => a.id === photo.albumId);
 
   return (
     <DropdownMenu>
@@ -54,7 +54,7 @@ function AlbumAssign({ photo }: { photo: Photo }) {
             onClick={() => assignPinToAlbum(pin.id, album.id)}
           >
             {album.name}
-            {album.id === pin.albumId && <span className="ml-auto">✓</span>}
+            {album.id === photo.albumId && <span className="ml-auto">✓</span>}
           </DropdownMenuItem>
         ))}
       </DropdownMenuContent>
