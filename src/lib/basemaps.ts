@@ -1,14 +1,19 @@
 import type { StyleSpecification } from "maplibre-gl";
 import type { MapStyleOption } from "@/components/ui/map";
 
-/** 底图选项：carto = 默认矢量（跟随主题），osm / satellite 为栅格（不随主题变） */
-export type BasemapId = "carto" | "osm" | "satellite";
+/** 底图选项：carto = 默认矢量（跟随主题），osm / satellite 为栅格（不随主题变），osm3d = OpenFreeMap 矢量（3D 建筑） */
+export type BasemapId = "carto" | "osm" | "satellite" | "osm3d";
 
 export const BASEMAPS: { id: BasemapId; label: string }[] = [
   { id: "carto", label: "默认（跟随主题）" },
   { id: "osm", label: "OpenStreetMap" },
+  { id: "osm3d", label: "OpenStreetMap 3D" },
   { id: "satellite", label: "卫星影像" },
 ];
+
+// OpenFreeMap liberty 矢量样式（数据来自 OpenStreetMap，自带 glyphs，
+// 高缩放级别下有 fill-extrusion 3D 建筑图层，配合 pitch 呈现 3D 效果）
+const OSM_3D_STYLE_URL = "https://tiles.openfreemap.org/styles/liberty";
 
 // 项目自定义图层全是 line/fill/circle + HTML marker，不依赖 glyphs，
 // 所以纯栅格样式（无 glyphs 字段）是安全的。
@@ -63,5 +68,6 @@ export function basemapStyles(
 ): { light: MapStyleOption; dark: MapStyleOption } | undefined {
   if (id === "osm") return { light: osmStyle, dark: osmStyle };
   if (id === "satellite") return { light: satelliteStyle, dark: satelliteStyle };
+  if (id === "osm3d") return { light: OSM_3D_STYLE_URL, dark: OSM_3D_STYLE_URL };
   return undefined;
 }

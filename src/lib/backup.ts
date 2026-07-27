@@ -6,6 +6,7 @@ import {
   type MapNote,
   type Photo,
   type Pin,
+  type PinpicDB,
   type TravelRoute,
 } from "@/lib/db";
 
@@ -91,8 +92,9 @@ export interface ImportResult {
   drawings: number;
 }
 
-/** 导入备份：与现有数据合并；id 冲突时重新生成并重映射所有引用 */
-export async function importBackup(file: File): Promise<ImportResult> {
+/** 导入备份：与现有数据合并；id 冲突时重新生成并重映射所有引用。targetDb 用于导入到指定工作区 */
+export async function importBackup(file: File, targetDb?: PinpicDB): Promise<ImportResult> {
+  const target = targetDb ?? db;
   const zip = await JSZip.loadAsync(file);
   const metaFile = zip.file("metadata.json");
   if (!metaFile) throw new Error("不是有效的 Pinpic 备份（缺少 metadata.json）");
@@ -106,12 +108,12 @@ export async function importBackup(file: File): Promise<ImportResult> {
   // 冲突检测与 id 重映射
   const [existingPinIds, existingPhotoIds, existingAlbumIds, existingNoteIds, existingRouteIds, existingDrawingIds] =
     await Promise.all([
-      db.pins.toArray().then((a) => new Set(a.map((p) => p.id))),
-      db.photos.toArray().then((a) => new Set(a.map((p) => p.id))),
-      db.albums.toArray().then((a) => new Set(a.map((p) => p.id))),
-      db.notes.toArray().then((a) => new Set(a.map((p) => p.id))),
-      db.routes.toArray().then((a) => new Set(a.map((p) => p.id))),
-      db.drawings.toArray().then((a) => new Set(a.map((p) => p.id))),
+      target.pins.toArray().then((a) => new Set(a.map((p) => p.id))),
+      target.photos.toArray().then((a) => new Set(a.map((p) => p.id))),
+      target.albums.toArray().then((a) => new Set(a.map((p) => p.id))),
+      target.notes.toArray().then((a) => new Set(a.map((p) => p.id))),
+      target.routes.toArray().then((a) => new Set(a.map((p) => p.id))),
+      target.drawings.toArray().then((a) => new Set(a.map((p) => p.id))),
     ]);
 
   const pinIdMap = new Map<string, string>();
@@ -170,16 +172,16 @@ export async function importBackup(file: File): Promise<ImportResult> {
     id: remapId(d.id, existingDrawingIds, drawingIdMap),
   }));
 
-  await db.transaction(
+  await target.transaction(
     "rw",
-    [db.pins, db.photos, db.albums, db.notes, db.routes, db.drawings],
+    [target.pins, target.photos, target.albums, target.notes, target.routes, target.drawings],
     async () => {
-      await db.albums.bulkAdd(albums);
-      await db.pins.bulkAdd(pins);
-      await db.photos.bulkAdd(photos);
-      await db.notes.bulkAdd(notes);
-      await db.routes.bulkAdd(routes);
-      await db.drawings.bulkAdd(drawings);
+      await target.albums.bulkAdd(albums);
+      await target.pins.bulkAdd(pins);
+      await target.photos.bulkAdd(photos);
+      await target.notes.bulkAdd(notes);
+      await target.routes.bulkAdd(routes);
+      await target.drawings.bulkAdd(drawings);
     },
   );
 

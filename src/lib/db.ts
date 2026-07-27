@@ -1,4 +1,5 @@
 import Dexie, { type Table } from "dexie";
+import { currentDbName, processPendingDeletes } from "@/lib/workspaces";
 
 /** 图钉：地图上的锚点，一个图钉可挂多张照片 */
 export interface Pin {
@@ -80,8 +81,8 @@ export class PinpicDB extends Dexie {
   routes!: Table<TravelRoute, string>;
   drawings!: Table<Drawing, string>;
 
-  constructor() {
-    super("pinpic");
+  constructor(name: string) {
+    super(name);
     //  schema 变更时递增版本号并在此追加 upgrade
     this.version(1).stores({
       pins: "id, albumId, createdAt",
@@ -97,4 +98,7 @@ export class PinpicDB extends Dexie {
   }
 }
 
-export const db = new PinpicDB();
+/** 数据库名由当前工作区决定（lib/workspaces.ts）；切换工作区即整页 reload */
+// 打开当前库之前，先清理"删除当前工作区"时登记的待删数据库
+processPendingDeletes();
+export const db = new PinpicDB(currentDbName());

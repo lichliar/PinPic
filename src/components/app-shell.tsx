@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ImagePlus } from "lucide-react";
-import { Map, MapControls } from "@/components/ui/map";
+import { Map, MapControls, type MapRef } from "@/components/ui/map";
 import { Button } from "@/components/ui/button";
 import {
   Sidebar,
@@ -18,6 +18,7 @@ import { MapClickHandler, MapController } from "@/components/map-controller";
 import { Timeline } from "@/components/sidebar/timeline";
 import { UnlocatedTray } from "@/components/sidebar/unlocated-tray";
 import { AlbumFilter } from "@/components/sidebar/album-filter";
+import { WorkspaceSwitcher } from "@/components/sidebar/workspace-switcher";
 import { EmptyState } from "@/components/empty-state";
 import { TopToolbar } from "@/components/top-toolbar";
 import { NoteMarkers } from "@/components/note-markers";
@@ -32,6 +33,7 @@ import { cn } from "@/lib/utils";
 
 export default function AppShell() {
   const inputRef = useRef<HTMLInputElement>(null);
+  const mapRef = useRef<MapRef>(null);
   const [dragging, setDragging] = useState(false);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
 
@@ -41,6 +43,14 @@ export default function AppShell() {
   const draftCoords = useAppStore((s) => s.draftCoords);
   const popDraftCoord = useAppStore((s) => s.popDraftCoord);
   const basemap = useAppStore((s) => s.basemap);
+
+  // 切到 3D 底图时倾斜视角显示 3D 建筑，切走时恢复平视（参考 mapcn 文档示例）
+  useEffect(() => {
+    mapRef.current?.easeTo({
+      pitch: basemap === "osm3d" ? 60 : 0,
+      duration: 500,
+    });
+  }, [basemap]);
 
   // 放置/取点模式的提示条文案
   const toolHint = addingPin
@@ -122,6 +132,7 @@ export default function AppShell() {
           )}
         >
           <Map
+            ref={mapRef}
             className="h-full w-full"
             center={[108, 34]}
             zoom={3}
@@ -211,6 +222,7 @@ export default function AppShell() {
 
       <Sidebar side="right">
         <SidebarHeader className="border-b px-3 py-2.5">
+          <WorkspaceSwitcher />
           <span className="text-sm font-semibold">照片时间线</span>
           <AlbumFilter />
         </SidebarHeader>
