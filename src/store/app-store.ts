@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import type { BasemapId } from "@/lib/basemaps";
+import type { RouteMode } from "@/lib/db";
 import { UNGROUPED } from "@/lib/clusters";
 
 export interface FlyToRequest {
@@ -50,6 +51,10 @@ interface AppState {
   flyTo: FlyToRequest | null;
   /** 导出截图对话框 */
   exportDialogOpen: boolean;
+  /** 地图上当前打开的图钉 popup（会话内状态；导出截图时把 popup 内容画进图里） */
+  openPopupPinIds: string[];
+  /** 请求打开照片文件选择框（自增序号，与 flyTo 同模式）；上传目标 = 当前选中图钉 */
+  uploadRequestSeq: number;
   /** 当前底图（持久化的 UI 状态） */
   basemap: BasemapId;
   /** 标注显示开关（持久化）：路线途经点序号 */
@@ -58,6 +63,8 @@ interface AppState {
   showRouteLength: boolean;
   /** 标注显示开关（持久化）：区域面积标签 */
   showPolygonArea: boolean;
+  /** 画路线的方式（持久化）：straight=手绘直线，其余为路网规划出行方式 */
+  routeMode: "straight" | RouteMode;
 
   selectPin: (id: string | null) => void;
   openLightbox: (photoId: string | null) => void;
@@ -78,10 +85,15 @@ interface AppState {
   clearSelection: () => void;
   requestFlyTo: (center: [number, number], zoom?: number) => void;
   setExportDialogOpen: (open: boolean) => void;
+  /** 记录某个图钉 popup 的开关（地图库允许同时开多个 popup） */
+  setPopupOpen: (pinId: string, open: boolean) => void;
+  /** 请求打开照片文件选择框（app-shell 监听序号变化后点击隐藏 input） */
+  requestPhotoUpload: () => void;
   setBasemap: (id: BasemapId) => void;
   setShowRouteOrder: (v: boolean) => void;
   setShowRouteLength: (v: boolean) => void;
   setShowPolygonArea: (v: boolean) => void;
+  setRouteMode: (v: "straight" | RouteMode) => void;
 }
 
 let flyToSeq = 0;
@@ -104,10 +116,13 @@ export const useAppStore = create<AppState>()(
       selectedPhotoIds: new Set<string>(),
       flyTo: null,
       exportDialogOpen: false,
+      openPopupPinIds: [],
+      uploadRequestSeq: 0,
       basemap: "carto",
       showRouteOrder: true,
       showRouteLength: true,
       showPolygonArea: true,
+      routeMode: "straight",
 
       selectPin: (id) => set({ selectedPinId: id }),
       openLightbox: (photoId) => set({ lightboxPhotoId: photoId }),
@@ -192,19 +207,31 @@ export const useAppStore = create<AppState>()(
       requestFlyTo: (center, zoom) =>
         set({ flyTo: { center, zoom, seq: ++flyToSeq } }),
       setExportDialogOpen: (open) => set({ exportDialogOpen: open }),
+      setPopupOpen: (pinId, open) =>
+        set((s) => ({
+          openPopupPinIds: open
+            ? s.openPopupPinIds.includes(pinId)
+              ? s.openPopupPinIds
+              : [...s.openPopupPinIds, pinId]
+            : s.openPopupPinIds.filter((id) => id !== pinId),
+        })),
+      requestPhotoUpload: () =>
+        set((s) => ({ uploadRequestSeq: s.uploadRequestSeq + 1 })),
       setBasemap: (id) => set({ basemap: id }),
       setShowRouteOrder: (v) => set({ showRouteOrder: v }),
       setShowRouteLength: (v) => set({ showRouteLength: v }),
       setShowPolygonArea: (v) => set({ showPolygonArea: v }),
+      setRouteMode: (v) => set({ routeMode: v }),
     }),
     {
       name: "pinpic-ui",
-      // 只持久化底图选择与标注显示开关，其余都是会话内的临时 UI 状态
+      // 只持久化底图选择、标注显示开关与画路线方式，其余都是会话内的临时 UI 状态
       partialize: (s) => ({
         basemap: s.basemap,
         showRouteOrder: s.showRouteOrder,
         showRouteLength: s.showRouteLength,
         showPolygonArea: s.showPolygonArea,
+        routeMode: s.routeMode,
       }),
     },
   ),

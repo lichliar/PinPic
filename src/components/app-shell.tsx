@@ -11,16 +11,18 @@ import {
   SidebarInset,
   SidebarProvider,
 } from "@/components/ui/sidebar";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { AiChatPanel } from "@/components/ai-chat-panel";
 import { PhotoMarkers } from "@/components/photo-markers";
 import { PhotoLightbox } from "@/components/photo-lightbox";
 import { PinDraft } from "@/components/pin-draft";
 import { MapClickHandler, MapController } from "@/components/map-controller";
+import { MapSearch } from "@/components/map-search";
 import { Timeline } from "@/components/sidebar/timeline";
 import { UnlocatedTray } from "@/components/sidebar/unlocated-tray";
 import { AlbumFilter } from "@/components/sidebar/album-filter";
 import { SelectionBar } from "@/components/sidebar/selection-bar";
 import { WorkspaceSwitcher } from "@/components/sidebar/workspace-switcher";
-import { EmptyState } from "@/components/empty-state";
 import { TopToolbar } from "@/components/top-toolbar";
 import { NoteMarkers } from "@/components/note-markers";
 import { RouteLayer } from "@/components/route-layer";
@@ -32,6 +34,14 @@ import { basemapStyles } from "@/lib/basemaps";
 import { isDirty } from "@/lib/dirty";
 import { useAppStore } from "@/store/app-store";
 import { cn } from "@/lib/utils";
+
+/** 画路线提示条里的连线方式选项；值即 store 的 routeMode */
+const ROUTE_MODE_OPTIONS = [
+  { value: "straight", label: "直线" },
+  { value: "driving", label: "驾车" },
+  { value: "walking", label: "步行" },
+  { value: "cycling", label: "骑行" },
+] as const;
 
 export default function AppShell() {
   const inputRef = useRef<HTMLInputElement>(null);
@@ -45,8 +55,16 @@ export default function AppShell() {
   const draftCoords = useAppStore((s) => s.draftCoords);
   const popDraftCoord = useAppStore((s) => s.popDraftCoord);
   const basemap = useAppStore((s) => s.basemap);
+  const routeMode = useAppStore((s) => s.routeMode);
+  const setRouteMode = useAppStore((s) => s.setRouteMode);
   const selecting = useAppStore((s) => s.selecting);
   const setSelecting = useAppStore((s) => s.setSelecting);
+  const uploadRequestSeq = useAppStore((s) => s.uploadRequestSeq);
+
+  // 图钉 popup 里的「上传照片」按钮通过 store 序号请求打开文件选择框
+  useEffect(() => {
+    if (uploadRequestSeq > 0) inputRef.current?.click();
+  }, [uploadRequestSeq]);
 
   // 切到 3D 底图时倾斜视角显示 3D 建筑，切走时恢复平视（参考 mapcn 文档示例）
   useEffect(() => {
@@ -103,7 +121,7 @@ export default function AppShell() {
   }, []);
 
   // 有未保存更改时，关闭/刷新页面给出浏览器原生提示（beforeunload 无法执行异步导出，
-  // 只能警告；应用内的离开路径由工作区切换器的保存对话框处理）
+  // 只能警告；应用内的离开路径由项目切换器的保存对话框处理）
   useEffect(() => {
     function onBeforeUnload(e: BeforeUnloadEvent) {
       if (isDirty()) e.preventDefault();
@@ -171,10 +189,25 @@ export default function AppShell() {
           {/* 工具栏（底部居中，与顶部提示条错开） */}
           <TopToolbar onUpload={() => inputRef.current?.click()} />
 
+          {/* 地址搜索（左上角） */}
+          <MapSearch />
+
           {/* 放置/取点模式提示条 */}
           {toolHint && (
             <div className="absolute top-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-full border bg-background/90 px-4 py-1.5 text-sm shadow-sm backdrop-blur">
               {toolHint}
+              {/* 画路线时选择连线方式：直线手绘或按路网规划 */}
+              {activeTool === "route" &&
+                ROUTE_MODE_OPTIONS.map(({ value, label }) => (
+                  <Button
+                    key={value}
+                    variant={routeMode === value ? "secondary" : "ghost"}
+                    size="xs"
+                    onClick={() => setRouteMode(value)}
+                  >
+                    {label}
+                  </Button>
+                ))}
               {pickingPoints && (
                 <>
                   <Button
@@ -235,30 +268,55 @@ export default function AppShell() {
         </div>
 
         <PhotoLightbox />
-        <EmptyState onUpload={() => inputRef.current?.click()} />
       </SidebarInset>
 
       <Sidebar side="right">
-        <SidebarHeader className="border-b px-3 py-2.5">
-          <WorkspaceSwitcher />
-          <span className="flex items-center justify-between">
-            <span className="text-sm font-semibold">照片时间线</span>
-            <Button
-              variant={selecting ? "secondary" : "ghost"}
-              size="sm"
-              onClick={() => setSelecting(!selecting)}
-            >
-              {selecting ? "取消选择" : "选择"}
-            </Button>
-          </span>
-          <AlbumFilter />
-        </SidebarHeader>
-        <SidebarContent>
-          <UnlocatedTray />
-          <div className="py-2">
-            <Timeline />
-          </div>
-        </SidebarContent>
+        <Tabs defaultValue="timeline" className="min-h-0 flex-1 gap-0">
+          <SidebarHeader className="border-b px-3 py-2.5">
+            <WorkspaceSwitcher />
+            <TabsList className="w-full">
+              <TabsTrigger value="timeline" className="flex-1">
+                时间线
+              </TabsTrigger>
+              <TabsTrigger value="ai" className="flex-1">
+                AI 助手
+              </TabsTrigger>
+            </TabsList>
+          </SidebarHeader>
+          {/* keepMounted：切页签不卸载，保留聊天内容/时间线滚动位置 */}
+          <TabsContent
+            value="timeline"
+            keepMounted
+            className="flex min-h-0 flex-1 flex-col"
+          >
+            <div className="flex flex-col gap-2 border-b px-3 py-2.5">
+              <span className="flex items-center justify-between">
+                <span className="text-sm font-semibold">照片时间线</span>
+                <Button
+                  variant={selecting ? "secondary" : "ghost"}
+                  size="sm"
+                  onClick={() => setSelecting(!selecting)}
+                >
+                  {selecting ? "取消选择" : "选择"}
+                </Button>
+              </span>
+              <AlbumFilter />
+            </div>
+            <SidebarContent>
+              <UnlocatedTray />
+              <div className="py-2">
+                <Timeline />
+              </div>
+            </SidebarContent>
+          </TabsContent>
+          <TabsContent
+            value="ai"
+            keepMounted
+            className="flex min-h-0 flex-1 flex-col"
+          >
+            <AiChatPanel />
+          </TabsContent>
+        </Tabs>
         <SelectionBar />
       </Sidebar>
     </SidebarProvider>

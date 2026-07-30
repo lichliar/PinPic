@@ -13,12 +13,12 @@ import {
   type Workspace,
 } from "@/lib/workspaces";
 
-/** 开始页（CAD 式空状态）：打开 ZIP 备份 / 新建空白 / 打开历史工作区 */
+/** 开始页（CAD 式空状态）：打开 ZIP 备份 / 新建空白 / 打开历史项目 */
 export default function Launcher() {
   const importInputRef = useRef<HTMLInputElement>(null);
   const [workspaces, setWorkspaces] = useState<Workspace[]>(listWorkspaces);
 
-  // 旧版单库数据迁移：检测到历史 "pinpic" 库时补登记为普通工作区
+  // 旧版单库数据迁移：检测到历史 "pinpic" 库时补登记为普通项目
   useEffect(() => {
     migrateLegacyIfNeeded().then((migrated) => {
       if (migrated) setWorkspaces(listWorkspaces());
@@ -26,7 +26,7 @@ export default function Launcher() {
   }, []);
 
   function handleCreate() {
-    const name = window.prompt("新工作区名称：")?.trim();
+    const name = window.prompt("新项目名称：")?.trim();
     if (!name) return;
     switchWorkspace(createWorkspace(name).id);
   }
@@ -34,7 +34,7 @@ export default function Launcher() {
   async function handleDelete(ws: Workspace) {
     if (
       !window.confirm(
-        `删除工作区「${ws.name}」？其中的照片和图钉将一并删除，不可恢复。`,
+        `删除项目「${ws.name}」？其中的照片和图钉将一并删除，不可恢复。`,
       )
     )
       return;
@@ -55,26 +55,26 @@ export default function Launcher() {
           </div>
           <h1 className="text-xl font-bold">Pinpic</h1>
           <p className="mt-2 text-sm text-muted-foreground">
-            把你的照片钉在地图上。打开一个 ZIP 备份或工作区开始。
+            把你的照片钉在地图上。打开或新建一个项目开始。
           </p>
         </div>
 
         <div className="mt-6 flex justify-center gap-2">
           <Button onClick={() => importInputRef.current?.click()}>
-            <ArchiveRestore /> 打开 ZIP 备份…
+            <ArchiveRestore /> 打开项目…
           </Button>
           <Button variant="secondary" onClick={handleCreate}>
-            <Plus /> 新建空白工作区
+            <Plus /> 新建项目
           </Button>
         </div>
 
         <div className="mt-6">
           <p className="mb-2 text-xs font-medium text-muted-foreground">
-            历史工作区
+            历史项目
           </p>
           {workspaces.length === 0 ? (
             <p className="rounded-lg border border-dashed px-3 py-4 text-center text-xs text-muted-foreground">
-              暂无历史工作区
+              暂无历史项目
             </p>
           ) : (
             <ul className="divide-y rounded-lg border">
@@ -91,7 +91,7 @@ export default function Launcher() {
                   <Button
                     variant="ghost"
                     size="icon-sm"
-                    aria-label={`删除工作区 ${ws.name}`}
+                    aria-label={`删除项目 ${ws.name}`}
                     onClick={() => handleDelete(ws)}
                   >
                     <Trash2 className="size-4 text-muted-foreground" />
@@ -103,7 +103,7 @@ export default function Launcher() {
         </div>
 
         <p className="mt-6 text-center text-xs text-muted-foreground">
-          工作区即 ZIP 文件的工作副本，退出前记得保存；所有数据仅保存在本浏览器中
+          项目即 ZIP 文件的工作副本，退出前记得保存；所有数据仅保存在本浏览器中
         </p>
 
         <input

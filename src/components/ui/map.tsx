@@ -624,17 +624,22 @@ type MarkerPopupProps = {
   className?: string;
   /** Show a close button in the popup (default: false) */
   closeButton?: boolean;
+  /** Called when the popup opens or closes */
+  onOpenChange?: (open: boolean) => void;
 } & Omit<PopupOptions, "className" | "closeButton">;
 
 function MarkerPopup({
   children,
   className,
   closeButton = false,
+  onOpenChange,
   ...popupOptions
 }: MarkerPopupProps) {
   const { marker, map } = useMarkerContext();
   const container = useMemo(() => document.createElement("div"), []);
   const { offset, maxWidth } = popupOptions;
+  const onOpenChangeRef = useRef(onOpenChange);
+  onOpenChangeRef.current = onOpenChange;
 
   const popup = useMemo(() => {
     const popupInstance = new MapLibreGL.Popup({
@@ -655,7 +660,16 @@ function MarkerPopup({
     popup.setDOMContent(container);
     marker.setPopup(popup);
 
+    const handleOpen = () => onOpenChangeRef.current?.(true);
+    const handleClose = () => onOpenChangeRef.current?.(false);
+    popup.on("open", handleOpen);
+    popup.on("close", handleClose);
+
     return () => {
+      // 卸载时若 popup 还开着，先移除以触发 close 事件（调用方能清掉打开状态）
+      if (popup.isOpen()) popup.remove();
+      popup.off("open", handleOpen);
+      popup.off("close", handleClose);
       marker.setPopup(null);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps

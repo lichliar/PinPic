@@ -14,9 +14,12 @@ import {
   filterHiddenGroups,
   filterVisiblePins,
   groupPhotosByPin,
+  newestFirst,
   type ClusterOrPoint,
   type PointProps,
 } from "@/lib/clusters";
+
+const dateFmt = new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium" });
 
 export interface ExportRenderResult {
   canvas: HTMLCanvasElement;
@@ -42,6 +45,14 @@ const NOTE_PIN_HEIGHT = 28; // size-7，anchor=bottom
 const ROUTE_DOT = 8; // size-2
 /** 标注 pill 文字大小（CSS 像素），与屏幕上 text-[10px] 的 DOM 标签一致 */
 const LABEL_FONT = 10;
+/** 图钉 popup 卡片（与 photo-markers.tsx 的 rich popup 对应）：宽 w-60、图高 h-32、内边距 p-3 */
+const POPUP_WIDTH = 240;
+const POPUP_IMG_H = 128;
+const POPUP_PAD = 12;
+/** popup 锚点偏移，与 MarkerPopup 的 offset:16 一致 */
+const POPUP_OFFSET = 16;
+/** popup 备注最多行数，超出省略 */
+const POPUP_NOTE_MAX_LINES = 4;
 
 const FONT_STACK =
   '-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif';
@@ -50,6 +61,10 @@ interface ThemeColors {
   primary: string;
   primaryForeground: string;
   background: string;
+  popover: string;
+  popoverForeground: string;
+  mutedForeground: string;
+  border: string;
 }
 
 function readThemeColors(): ThemeColors {
@@ -59,6 +74,12 @@ function readThemeColors(): ThemeColors {
     primaryForeground:
       cs.getPropertyValue("--primary-foreground").trim() || "#fafafa",
     background: cs.getPropertyValue("--background").trim() || "#ffffff",
+    popover: cs.getPropertyValue("--popover").trim() || "#ffffff",
+    popoverForeground:
+      cs.getPropertyValue("--popover-foreground").trim() || "#171717",
+    mutedForeground:
+      cs.getPropertyValue("--muted-foreground").trim() || "#737373",
+    border: cs.getPropertyValue("--border").trim() || "#e5e5e5",
   };
 }
 
@@ -261,6 +282,184 @@ function drawPinDrop(
   ctx.restore();
 }
 
+/** 超出 maxWidth 时截断并加省略号（需先设置 ctx.font） */
+function ellipsize(ctx: CanvasRenderingContext2D, text: string, maxW: number) {
+  if (ctx.measureText(text).width <= maxW) return text;
+  let t = text;
+  while (t.length > 1 && ctx.measureText(t + "…").width > maxW) {
+    t = t.slice(0, -1);
+  }
+  return t + "…";
+}
+
+/** 逐字符贪心换行（兼容无空格的中文），超过 maxLines 时末行省略（需先设置 ctx.font） */
+function wrapLines(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxW: number,
+  maxLines: number,
+): string[] {
+  const lines: string[] = [];
+  let line = "";
+  for (const ch of text) {
+    if (ch === "\n") {
+      lines.push(line);
+      line = "";
+      continue;
+    }
+    if (line && ctx.measureText(line + ch).width > maxW) {
+      lines.push(line);
+      line = ch;
+      if (lines.length > maxLines) break;
+    } else {
+      line += ch;
+    }
+  }
+  if (line && lines.length <= maxLines) lines.push(line);
+  if (lines.length > maxLines) {
+    const kept = lines.slice(0, maxLines);
+    kept[maxLines - 1] = ellipsize(ctx, kept[maxLines - 1], maxW);
+    return kept;
+  }
+  return lines;
+}
+
+interface PopupCardData {
+  /** 顶部封面图（无照片的空图钉不传） */
+  bitmap?: ImageBitmap;
+  /** 日期等小字（大写风格，对应屏幕上 text-[11px] uppercase） */
+  caption?: string;
+  /** 标题（pin.name） */
+  title?: string;
+  /** 标注（pin.note） */
+  note?: string;
+}
+
+/**
+ * 图钉 popup 卡片（对齐屏幕上 MarkerPopup 的 rich popup：w-60、封面 h-32、p-3）。
+ * (ax, ay) 为图钉锚点（canvas 像素）；默认画在锚点上方、尖端朝下，
+ * 上方放不下时翻到下方；水平方向钳制在画布内。
+ */
+function drawPopupCard(
+  ctx: CanvasRenderingContext2D,
+  ax: number,
+  ay: number,
+  scale: number,
+  data: PopupCardData,
+  colors: ThemeColors,
+  canvas: HTMLCanvasElement,
+) {
+  const s = scale;
+  const w = POPUP_WIDTH * s;
+  const imgH = data.bitmap ? POPUP_IMG_H * s : 0;
+  const pad = POPUP_PAD * s;
+  const textW = w - pad * 2;
+
+  // 先排版算高度：日期 11px / 标题 14px 半粗 / 备注 12px，行距对应屏幕 space-y-2
+  const captionFont = `${11 * s}px ${FONT_STACK}`;
+  const titleFont = `600 ${14 * s}px ${FONT_STACK}`;
+  const noteFont = `${12 * s}px ${FONT_STACK}`;
+  const rows: { text: string; font: string; color: string; height: number }[] = [];
+  if (data.caption) {
+    ctx.font = captionFont;
+    rows.push({
+      text: ellipsize(ctx, data.caption, textW),
+      font: captionFont,
+      color: colors.mutedForeground,
+      height: 15 * s,
+    });
+  }
+  if (data.title) {
+    ctx.font = titleFont;
+    rows.push({
+      text: ellipsize(ctx, data.title, textW),
+      font: titleFont,
+      color: colors.popoverForeground,
+      height: 18 * s,
+    });
+  }
+  if (data.note) {
+    ctx.font = noteFont;
+    for (const line of wrapLines(ctx, data.note, textW, POPUP_NOTE_MAX_LINES)) {
+      rows.push({ text: line, font: noteFont, color: colors.mutedForeground, height: 16 * s });
+    }
+  }
+  const gap = 8 * s;
+  const rowsH = rows.reduce((sum, r) => sum + r.height, 0) + (rows.length - 1) * gap;
+  const h = imgH + (rows.length ? pad * 2 + rowsH : 0);
+
+  // 位置：优先锚点上方（尖端朝下），放不下翻下方；水平钳制
+  const margin = 8 * s;
+  const cx = Math.min(Math.max(ax, w / 2 + margin), canvas.width - w / 2 - margin);
+  const left = cx - w / 2;
+  let top = ay - POPUP_OFFSET * s - h;
+  let tipUp = false;
+  if (top < margin) {
+    top = ay + POPUP_OFFSET * s;
+    tipUp = true;
+  }
+
+  ctx.save();
+  // 卡片本体：圆角矩形 + 阴影 + 描边
+  ctx.shadowColor = "rgba(0, 0, 0, 0.25)";
+  ctx.shadowBlur = 8 * s;
+  ctx.shadowOffsetY = 2 * s;
+  ctx.fillStyle = colors.popover;
+  ctx.beginPath();
+  ctx.roundRect(left, top, w, h, 6 * s);
+  ctx.fill();
+  ctx.shadowColor = "transparent";
+
+  // 封面图：裁进卡片圆角，object:cover 语义画顶部区域
+  if (data.bitmap) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(left, top, w, h, 6 * s);
+    ctx.clip();
+    const bmp = data.bitmap;
+    const coverScale = Math.max(w / bmp.width, imgH / bmp.height);
+    const bw = bmp.width * coverScale;
+    const bh = bmp.height * coverScale;
+    ctx.drawImage(bmp, left + (w - bw) / 2, top + (imgH - bh) / 2, bw, bh);
+    ctx.restore();
+  }
+
+  // 尖端小三角：从卡片边缘指向锚点
+  const tipBase = Math.min(Math.max(ax, left + 12 * s), left + w - 12 * s);
+  ctx.fillStyle = colors.popover;
+  ctx.beginPath();
+  if (tipUp) {
+    ctx.moveTo(tipBase - 6 * s, top);
+    ctx.lineTo(tipBase + 6 * s, top);
+    ctx.lineTo(ax, ay + (POPUP_OFFSET - 8) * s);
+  } else {
+    ctx.moveTo(tipBase - 6 * s, top + h);
+    ctx.lineTo(tipBase + 6 * s, top + h);
+    ctx.lineTo(ax, ay - (POPUP_OFFSET - 8) * s);
+  }
+  ctx.closePath();
+  ctx.fill();
+
+  // 描边最后画，盖住图片边缘
+  ctx.strokeStyle = colors.border;
+  ctx.lineWidth = 1 * s;
+  ctx.beginPath();
+  ctx.roundRect(left, top, w, h, 6 * s);
+  ctx.stroke();
+
+  // 文字行
+  ctx.textAlign = "left";
+  ctx.textBaseline = "top";
+  let y = top + imgH + pad;
+  for (const row of rows) {
+    ctx.font = row.font;
+    ctx.fillStyle = row.color;
+    ctx.fillText(row.text, left + pad, y);
+    y += row.height + gap;
+  }
+  ctx.restore();
+}
+
 function drawAttribution(
   ctx: CanvasRenderingContext2D,
   canvas: HTMLCanvasElement,
@@ -311,6 +510,8 @@ export async function renderViewportToCanvas(
     showRouteOrder: boolean;
     showRouteLength: boolean;
     showPolygonArea: boolean;
+    /** 屏幕上打开着的图钉 popup，内容一并画进导出图 */
+    openPopupPinIds: string[];
   },
 ): Promise<ExportRenderResult> {
   if (!mainMap.isStyleLoaded()) {
@@ -403,15 +604,24 @@ export async function renderViewportToCanvas(
       Math.floor(mainMap.getZoom()),
     ) as ClusterOrPoint[];
 
+    // 打开中的 popup：只导出仍然可见的图钉；封面与屏幕一致（newestFirst 第一张）
+    const popupEntries = opts.openPopupPinIds.flatMap((pinId) => {
+      const pin = visiblePins.find((p) => p.id === pinId);
+      if (!pin) return [];
+      const cover = newestFirst(photosByPin.get(pin.id) ?? [])[0] as Photo | undefined;
+      return [{ pin, cover }];
+    });
+
     // 预解码所有封面缩略图（并发限流）
     const coverIds = [
-      ...new Set(
-        clusters.map(
+      ...new Set([
+        ...clusters.map(
           (c) =>
             (c.properties as Supercluster.ClusterProperties & PointProps)
               .coverId,
         ),
-      ),
+        ...popupEntries.map((e) => e.cover?.id).filter((id): id is string => !!id),
+      ]),
     ];
     const bitmapByPhotoId = await loadBitmaps(
       coverIds.map((id) => photoById.get(id)).filter((p): p is Photo => !!p),
@@ -594,14 +804,16 @@ export async function renderViewportToCanvas(
     // 6) 路线长度标签：路径中点 pill，按开关（区域顶点不画端点圆点）
     if (opts.showRouteLength) {
       for (const route of routes) {
-        if (route.waypoints.length < 2) continue;
-        const { x, y } = project(pathMidpoint(route.waypoints));
+        // 路网规划的路线按完整路径算长度/中点，途经点只是锚点
+        const path = route.path ?? route.waypoints;
+        if (path.length < 2) continue;
+        const { x, y } = project(pathMidpoint(path));
         if (!inView(x, y, 40 * scale)) continue;
         drawPillLabel(
           ctx,
           x,
           y,
-          formatLength(pathLengthMeters(route.waypoints)),
+          formatLength(pathLengthMeters(path)),
           route.color,
           colors,
           scale,
@@ -625,6 +837,32 @@ export async function renderViewportToCanvas(
           scale,
         );
       }
+    }
+
+    // 7.5) 打开中的图钉 popup：浮在所有标记之上，与屏幕所见一致
+    for (const { pin, cover } of popupEntries) {
+      const { x, y } = project([pin.lng, pin.lat]);
+      const pinPhotos = photosByPin.get(pin.id) ?? [];
+      if (!inView(x, y, POPUP_WIDTH * scale)) continue;
+      drawPopupCard(
+        ctx,
+        x,
+        y,
+        scale,
+        {
+          bitmap: cover ? bitmapByPhotoId.get(cover.id) : undefined,
+          caption: cover
+            ? `${dateFmt.format(new Date(cover.takenAt))}${pinPhotos.length > 1 ? ` · 共 ${pinPhotos.length} 张` : ""}`
+            : undefined,
+          title: pin.name?.trim() || (cover ? undefined : "空图钉"),
+          // 备注与屏幕一致取照片备注；空图钉退回到 AI 建钉时写入的 pin.note
+          note: cover
+            ? cover.note?.trim() || undefined
+            : pin.note?.trim() || undefined,
+        },
+        colors,
+        canvas,
+      );
     }
 
     // 8) attribution：CARTO/OSM/Esri 条款要求，右下角

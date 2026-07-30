@@ -62,7 +62,7 @@ function AlbumAssign({ photo }: { photo: Photo }) {
   );
 }
 
-/** 照片灯箱：大图 + 备注编辑 + 删除 + 同图钉内前后翻页 */
+/** 照片灯箱：大图 + 图钉标题/照片备注编辑 + 删除 + 同图钉内前后翻页 */
 export function PhotoLightbox() {
   const photoId = useAppStore((s) => s.lightboxPhotoId);
   const openLightbox = useAppStore((s) => s.openLightbox);
@@ -70,6 +70,10 @@ export function PhotoLightbox() {
   const photo = useLiveQuery(
     () => (photoId ? db.photos.get(photoId) : undefined),
     [photoId],
+  );
+  const pin = useLiveQuery(
+    () => (photo?.pinId ? db.pins.get(photo.pinId) : undefined),
+    [photo?.pinId],
   );
   const pinPhotos = useLiveQuery(
     () =>
@@ -146,8 +150,22 @@ export function PhotoLightbox() {
                 </Button>
               </span>
             </div>
+            {pin && (
+              <Input
+                key={`pin-${pin.id}-${pin.name ?? ""}`}
+                defaultValue={pin.name ?? ""}
+                placeholder="图钉标题…"
+                className="font-medium"
+                onBlur={(e) => {
+                  const name = e.target.value.trim();
+                  if (name !== (pin.name ?? "")) {
+                    db.pins.update(pin.id, { name: name || undefined });
+                  }
+                }}
+              />
+            )}
             <Input
-              key={photo.id}
+              key={`${photo.id}-${photo.note ?? ""}`}
               defaultValue={photo.note ?? ""}
               placeholder="添加备注…"
               onBlur={(e) => {

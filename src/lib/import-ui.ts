@@ -26,14 +26,14 @@ export async function runImportWithPrompts(file: File): Promise<ImportResult | n
 }
 
 /**
- * 打开 ZIP 备份：工作区即 ZIP 的工作副本，名字直接取文件名（不含 .zip）。
- * 已存在同名工作区时确认覆盖（旧工作副本连同未保存的更改一并丢弃）。
+ * 打开 ZIP 备份：项目即 ZIP 的工作副本，名字直接取文件名（不含 .zip）。
+ * 已存在同名项目时确认覆盖（旧工作副本连同未保存的更改一并丢弃）。
  */
 export async function importBackupAsWorkspace(file: File): Promise<void> {
   if (
     isDirty() &&
     !window.confirm(
-      "当前工作区有未保存的更改，打开其他文件将丢失这些更改（可先取消，保存 ZIP 后再打开）。继续？",
+      "当前项目有未保存的更改，打开其他文件将丢失这些更改（可先取消，保存 ZIP 后再打开）。继续？",
     )
   )
     return;
@@ -43,7 +43,7 @@ export async function importBackupAsWorkspace(file: File): Promise<void> {
   const existing = listWorkspaces().find((w) => w.name === name);
   if (
     existing &&
-    !window.confirm(`已存在工作区「${name}」，打开此 ZIP 将覆盖其中的数据，继续？`)
+    !window.confirm(`已存在项目「${name}」，打开此 ZIP 将覆盖其中的数据，继续？`)
   )
     return;
   if (existing) await deleteWorkspace(existing.id).catch(() => {});

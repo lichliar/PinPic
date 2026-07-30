@@ -2,9 +2,9 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Supercluster from "supercluster";
-import { MapPin, Trash2 } from "lucide-react";
+import { ImagePlus, MapPin, Trash2 } from "lucide-react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { db, type Photo } from "@/lib/db";
+import { db, type Photo, type Pin } from "@/lib/db";
 import {
   MapMarker,
   MarkerContent,
@@ -38,15 +38,41 @@ function useDeletePin() {
   };
 }
 
-function PinPopup({ photos }: { photos: Photo[] }) {
+/** 图钉标题 + 备注的只读展示；编辑在「查看」灯箱里做（空图钉退回到 pin.note） */
+function PinAnnotation({ pin, photo }: { pin: Pin; photo?: Photo }) {
+  const note = photo?.note?.trim() || pin.note?.trim();
+  if (!pin.name && !note) return null;
+  return (
+    <div>
+      {pin.name && <h3 className="leading-tight font-semibold">{pin.name}</h3>}
+      {note && (
+        <p className="mt-0.5 line-clamp-3 text-xs text-muted-foreground">{note}</p>
+      )}
+    </div>
+  );
+}
+
+/** 图钉的 rich popup：封面大图（空图钉显示暂无照片）+ 标题/备注展示 + 操作（参考 mapcn rich popups） */
+function PinPopup({ pin, photos }: { pin: Pin; photos: Photo[] }) {
   const openLightbox = useAppStore((s) => s.openLightbox);
+  const selectPin = useAppStore((s) => s.selectPin);
+  const requestPhotoUpload = useAppStore((s) => s.requestPhotoUpload);
   const onDeletePin = useDeletePin();
   const sorted = newestFirst(photos);
   const [index, setIndex] = useState(0);
-  const current = sorted[Math.min(index, sorted.length - 1)];
+  const current = sorted[Math.min(index, sorted.length - 1)] as Photo | undefined;
   return (
-    <div className="w-52 overflow-hidden rounded-lg border bg-popover shadow-md">
-      <PhotoThumb photo={current} className="h-32 w-full object-cover" />
+    <div>
+      {current ? (
+        <div className="relative h-32 overflow-hidden rounded-t-md">
+          <PhotoThumb photo={current} className="h-full w-full object-cover" />
+        </div>
+      ) : (
+        <div className="flex h-32 flex-col items-center justify-center gap-1.5 rounded-t-md bg-muted text-muted-foreground">
+          <ImagePlus className="size-6" />
+          <p className="text-xs">暂无照片</p>
+        </div>
+      )}
       {sorted.length > 1 && (
         <div className="flex gap-1 overflow-x-auto border-b p-1.5">
           {sorted.map((photo, i) => (
@@ -67,29 +93,39 @@ function PinPopup({ photos }: { photos: Photo[] }) {
           ))}
         </div>
       )}
-      <div className="flex items-center justify-between gap-2 p-2.5">
-        <div>
-          <p className="text-xs text-muted-foreground">
+      <div className="space-y-2 p-3">
+        {current && (
+          <p className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
             {dateFmt.format(new Date(current.takenAt))}
+            {sorted.length > 1 && ` · 第 ${index + 1} / ${sorted.length} 张`}
           </p>
-          <p className="text-sm font-medium">
-            {sorted.length > 1 ? `第 ${index + 1} / ${sorted.length} 张` : "共 1 张"}
-          </p>
-        </div>
-        <div className="flex items-center gap-1">
-          {current.pinId && (
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              aria-label="删除图钉"
-              onClick={() => onDeletePin(current.pinId!)}
-            >
-              <Trash2 className="text-destructive" />
+        )}
+        <PinAnnotation pin={pin} photo={current} />
+        <div className="flex items-center justify-end gap-1 pt-1">
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label="删除图钉"
+            onClick={() => onDeletePin(pin.id)}
+          >
+            <Trash2 className="text-destructive" />
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              // 上传目标取自全局 selectedPinId（app-shell handleFiles），先确保选中本图钉
+              selectPin(pin.id);
+              requestPhotoUpload();
+            }}
+          >
+            上传照片
+          </Button>
+          {current && (
+            <Button size="sm" variant="secondary" onClick={() => openLightbox(current.id)}>
+              查看
             </Button>
           )}
-          <Button size="sm" variant="secondary" onClick={() => openLightbox(current.id)}>
-            查看
-          </Button>
         </div>
       </div>
     </div>
@@ -104,7 +140,7 @@ export function PhotoMarkers() {
   const hiddenGroupIds = useAppStore((s) => s.hiddenGroupIds);
   const selectedPinId = useAppStore((s) => s.selectedPinId);
   const selectPin = useAppStore((s) => s.selectPin);
-  const onDeletePin = useDeletePin();
+  const setPopupOpen = useAppStore((s) => s.setPopupOpen);
 
   const allPhotosByPin = useMemo(() => groupPhotosByPin(photos ?? []), [photos]);
 
@@ -226,8 +262,12 @@ export function PhotoMarkers() {
                 )}
               </div>
             </MarkerContent>
-            <MarkerPopup closeButton>
-              <PinPopup photos={pinPhotos} />
+            <MarkerPopup
+              closeButton
+              className="w-60 overflow-hidden p-0"
+              onOpenChange={(open) => setPopupOpen(pin.id, open)}
+            >
+              <PinPopup pin={pin} photos={pinPhotos} />
             </MarkerPopup>
           </MapMarker>
         );
@@ -255,23 +295,12 @@ export function PhotoMarkers() {
               <MapPin className="size-4" />
             </div>
           </MarkerContent>
-          <MarkerPopup closeButton>
-            <div className="w-44 rounded-lg border bg-popover p-3 text-sm shadow-md">
-              <div className="flex items-center justify-between gap-2">
-                <p className="font-medium">空图钉</p>
-                <Button
-                  size="icon-sm"
-                  variant="ghost"
-                  aria-label="删除图钉"
-                  onClick={() => onDeletePin(pin.id)}
-                >
-                  <Trash2 className="text-destructive" />
-                </Button>
-              </div>
-              <p className="mt-1 text-xs text-muted-foreground">
-                选中它后点击「上传照片」，或从待定位托盘拖照片过来
-              </p>
-            </div>
+          <MarkerPopup
+            closeButton
+            className="w-60 overflow-hidden p-0"
+            onOpenChange={(open) => setPopupOpen(pin.id, open)}
+          >
+            <PinPopup pin={pin} photos={[]} />
           </MarkerPopup>
         </MapMarker>
       ))}

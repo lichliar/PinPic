@@ -56,6 +56,7 @@ export function ExportDialog() {
           showRouteOrder: state.showRouteOrder,
           showRouteLength: state.showRouteLength,
           showPolygonArea: state.showPolygonArea,
+          openPopupPinIds: state.openPopupPinIds,
         });
         if (seq !== renderSeq.current) return; // 已有更新的请求，丢弃
         res.canvas.className = "max-w-full h-auto rounded-md";

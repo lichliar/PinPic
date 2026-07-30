@@ -8,7 +8,15 @@ import { MapMarker, MarkerContent, MapPopup, MapRoute } from "@/components/ui/ma
 import { Button } from "@/components/ui/button";
 import { ColorDots } from "@/components/note-markers";
 import { formatLength, pathLengthMeters, pathMidpoint } from "@/lib/geo";
+import { rerouteStoredRoute } from "@/lib/routing";
 import { useAppStore } from "@/store/app-store";
+
+const MODE_LABELS = { driving: "驾车", walking: "步行", cycling: "骑行" } as const;
+
+/** 连线/长度用的实际路径：路网规划结果优先，手绘直线退回途经点 */
+function routePath(route: TravelRoute): [number, number][] {
+  return route.path ?? route.waypoints;
+}
 
 function RouteEditor({
   route,
@@ -26,6 +34,7 @@ function RouteEditor({
         onChange={(e) => db.routes.update(route.id, { name: e.target.value })}
       />
       <p className="mt-1.5 text-xs text-muted-foreground">
+        {route.mode ? `${MODE_LABELS[route.mode]} · ` : ""}
         {route.waypoints.length} 个途经点
       </p>
       <div className="mt-2 flex items-center justify-between">
@@ -78,7 +87,7 @@ export function RouteLayer() {
         <MapRoute
           key={route.id}
           id={route.id}
-          coordinates={route.waypoints}
+          coordinates={routePath(route)}
           color={route.color}
           width={3}
           onClick={() => setOpenId(route.id)}
@@ -112,9 +121,9 @@ export function RouteLayer() {
       {/* 路线长度标签：路径中点处的 pill，按开关显示 */}
       {showRouteLength &&
         routes
-          .filter((route) => route.waypoints.length >= 2)
+          .filter((route) => routePath(route).length >= 2)
           .map((route) => {
-            const [lng, lat] = pathMidpoint(route.waypoints);
+            const [lng, lat] = pathMidpoint(routePath(route));
             return (
               <MapMarker key={`${route.id}-len`} longitude={lng} latitude={lat}>
                 <MarkerContent className="pointer-events-none">
@@ -122,7 +131,7 @@ export function RouteLayer() {
                     className="rounded border bg-background/90 px-1 py-px text-[10px] font-semibold whitespace-nowrap shadow-sm"
                     style={{ color: route.color }}
                   >
-                    {formatLength(pathLengthMeters(route.waypoints))}
+                    {formatLength(pathLengthMeters(routePath(route)))}
                   </div>
                 </MarkerContent>
               </MapMarker>
@@ -142,6 +151,8 @@ export function RouteLayer() {
               next[i] = [p.lng, p.lat];
               db.routes.update(editingRoute.id, { waypoints: next });
             }}
+            // 路网规划的路线拖动端点后重新规划；失败在内部退回直线
+            onDragEnd={() => rerouteStoredRoute(editingRoute.id)}
           >
             <MarkerContent>
               <div

@@ -1,5 +1,6 @@
 import { db } from "@/lib/db";
 import { DEFAULT_MARK_COLOR } from "@/lib/mark-colors";
+import { requestRoute } from "@/lib/routing";
 import { useAppStore } from "@/store/app-store";
 
 /** 各工具所需的最少点数；note 是单击创建，不在此列 */
@@ -50,12 +51,17 @@ export async function finishDraft(): Promise<boolean> {
   if (points.length < MIN_POINTS[tool]) return false;
 
   if (tool === "route") {
+    const mode = s.routeMode;
+    // 路网规划模式：请求 /api/route 贴合路网；失败静默退回直线，不阻断保存
+    const plan =
+      mode !== "straight" ? await requestRoute(points, mode) : null;
     const count = await db.routes.count();
     await db.routes.add({
       id: crypto.randomUUID(),
       name: `路线 ${count + 1}`,
       color: DEFAULT_MARK_COLOR,
       waypoints: points,
+      ...(plan && mode !== "straight" ? { path: plan.path, mode } : {}),
       createdAt: Date.now(),
     });
   } else {

@@ -34,29 +34,29 @@ import {
   type Workspace,
 } from "@/lib/workspaces";
 
-/** 侧栏头部的工作区切换器：显示当前工作区名称，提供切换/新建/重命名/删除/回到开始页 */
+/** 侧栏头部的项目切换器：显示当前项目名称，提供切换/新建/重命名/删除/回到开始页 */
 export function WorkspaceSwitcher() {
-  // 切换工作区会整页 reload，列表只需本地维护（重命名/删除不走 reload）
+  // 切换项目会整页 reload，列表只需本地维护（重命名/删除不走 reload）
   const [workspaces, setWorkspaces] = useState<Workspace[]>(listWorkspaces);
   const [currentId, setCurrentId] = useState(() => getCurrentWorkspace().id);
   const current = workspaces.find((w) => w.id === currentId) ?? workspaces[0];
   /** 有未保存更改时挂起的离开动作（切换/新建/回开始页），等对话框裁决 */
   const [pendingLeave, setPendingLeave] = useState<(() => void) | null>(null);
 
-  /** 离开当前工作区前的脏检查：干净直接执行，否则弹保存提示 */
+  /** 离开当前项目前的脏检查：干净直接执行，否则弹保存提示 */
   function requestLeave(action: () => void) {
     if (!isDirty()) return action();
     setPendingLeave(() => action);
   }
 
   function handleCreate() {
-    const name = window.prompt("新工作区名称：")?.trim();
+    const name = window.prompt("新项目名称：")?.trim();
     if (!name) return;
     requestLeave(() => switchWorkspace(createWorkspace(name).id));
   }
 
   function handleRename() {
-    const name = window.prompt("重命名工作区：", current.name)?.trim();
+    const name = window.prompt("重命名项目：", current.name)?.trim();
     if (!name || name === current.name) return;
     renameWorkspace(current.id, name);
     setWorkspaces(listWorkspaces());
@@ -66,14 +66,14 @@ export function WorkspaceSwitcher() {
     const isCurrent = ws.id === current.id;
     if (
       !window.confirm(
-        `删除工作区「${ws.name}」？其中的照片和图钉将一并删除，不可恢复。` +
-          (isCurrent ? "\n这是当前工作区，删除后将回到开始页。" : ""),
+        `删除项目「${ws.name}」？其中的照片和图钉将一并删除，不可恢复。` +
+          (isCurrent ? "\n这是当前项目，删除后将回到开始页。" : ""),
       )
     )
       return;
     try {
       await deleteWorkspace(ws.id);
-      // 删除当前工作区会触发 reload，下面的状态更新只针对非当前工作区
+      // 删除当前项目会触发 reload，下面的状态更新只针对非当前项目
       setWorkspaces(listWorkspaces());
       setCurrentId(getCurrentWorkspace().id);
     } catch (e) {
@@ -90,7 +90,7 @@ export function WorkspaceSwitcher() {
               variant="outline"
               size="sm"
               className="w-full justify-between"
-              title="当前工作区"
+              title="当前项目"
             />
           }
         >
@@ -109,14 +109,14 @@ export function WorkspaceSwitcher() {
           ))}
           <DropdownMenuSeparator />
           <DropdownMenuItem onClick={handleCreate}>
-            <Plus /> 新建工作区…
+            <Plus /> 新建项目…
           </DropdownMenuItem>
           <DropdownMenuItem onClick={handleRename}>
-            <Pencil /> 重命名当前工作区…
+            <Pencil /> 重命名当前项目…
           </DropdownMenuItem>
           <DropdownMenuSub>
             <DropdownMenuSubTrigger disabled={workspaces.length === 0}>
-              <Trash2 /> 删除工作区
+              <Trash2 /> 删除项目
             </DropdownMenuSubTrigger>
             <DropdownMenuSubContent>
               {workspaces.map((ws) => (
@@ -148,7 +148,7 @@ export function WorkspaceSwitcher() {
           <DialogHeader>
             <DialogTitle>有未保存的更改</DialogTitle>
             <DialogDescription>
-              当前工作区「{current?.name}」有尚未保存为 ZIP 的更改，离开前是否保存？
+              当前项目「{current?.name}」有尚未保存为 ZIP 的更改，离开前是否保存？
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

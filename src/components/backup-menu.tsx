@@ -115,7 +115,7 @@ export function BackupMenu() {
             disabled={busy}
             onClick={() => zipInputRef.current?.click()}
           >
-            <ArchiveRestore /> 打开 ZIP 备份…
+            <ArchiveRestore /> 打开项目…
           </DropdownMenuItem>
           {usage && (
             <>

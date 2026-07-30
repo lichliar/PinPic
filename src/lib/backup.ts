@@ -43,7 +43,7 @@ interface BackupMeta {
 
 const extOf = (mime: string) => (mime === "image/webp" ? "webp" : "jpg");
 
-/** 导出（保存）当前工作区为 ZIP：文件名即工作区名；导出成功视为已保存，清除脏标记 */
+/** 导出（保存）当前项目为 ZIP：文件名即项目名；导出成功视为已保存，清除脏标记 */
 export async function exportBackup(): Promise<void> {
   const [pins, albums, photos, notes, routes, drawings] = await Promise.all([
     db.pins.toArray(),
@@ -96,7 +96,7 @@ export interface ImportResult {
   drawings: number;
 }
 
-/** 导入备份：与现有数据合并；id 冲突时重新生成并重映射所有引用。targetDb 用于导入到指定工作区 */
+/** 导入备份：与现有数据合并；id 冲突时重新生成并重映射所有引用。targetDb 用于导入到指定项目 */
 export async function importBackup(file: File, targetDb?: PinpicDB): Promise<ImportResult> {
   const target = targetDb ?? db;
   const zip = await JSZip.loadAsync(file);

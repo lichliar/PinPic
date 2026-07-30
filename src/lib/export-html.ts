@@ -11,7 +11,7 @@ import { getCurrentWorkspace } from "@/lib/workspaces";
 
 /**
  * 自包含交互式 HTML 查看器导出：
- * 当前工作区全部 6 张表内嵌进单个 HTML（照片为 base64 data URL），
+ * 当前项目全部 6 张表内嵌进单个 HTML（照片为 base64 data URL），
  * MapLibre GL / supercluster / 底图瓦片走 CDN；CDN 或瓦片加载失败时
  * 生成的页面自身降级为"相对位置散点 + 照片列表 + 备注列表"视图。
  */
@@ -99,7 +99,7 @@ function buildHtml(data: HtmlExportData): string {
   // 转义所有 "<"（含 </script>），防止 JSON 提前闭合脚本标签
   const json = JSON.stringify(data).replace(/</g, "\\u003c");
   const timeStr = new Date(data.exportedAt).toLocaleString("zh-CN");
-  const meta = `工作区「${escapeHtml(data.workspace)}」 · 导出于 ${timeStr}`;
+  const meta = `项目「${escapeHtml(data.workspace)}」 · 导出于 ${timeStr}`;
 
   return `<!DOCTYPE html>
 <html lang="zh-CN">
@@ -193,6 +193,38 @@ function buildHtml(data: HtmlExportData): string {
     color: #fff; font-size: 28px; cursor: pointer; }
   #empty-tip { margin: auto; padding: 40px; text-align: center; color: var(--muted); }
   .maplibregl-popup-content { font-size: 13px; max-width: 260px; }
+  /* 图钉 rich popup（复刻应用内样式：宽 240 / 封面高 128 / 内容 padding 12） */
+  .pin-popup .maplibregl-popup-content { padding: 0; width: 240px; max-width: 240px;
+    border-radius: 8px; background: var(--panel); color: var(--text);
+    box-shadow: 0 4px 16px rgba(0,0,0,.25); }
+  .pin-popup .maplibregl-popup-close-button { color: var(--text); width: 20px; height: 20px;
+    line-height: 18px; border-radius: 4px; background: var(--panel); opacity: .85; margin: 2px; }
+  .pin-popup.maplibregl-popup-anchor-bottom .maplibregl-popup-tip,
+  .pin-popup.maplibregl-popup-anchor-bottom-left .maplibregl-popup-tip,
+  .pin-popup.maplibregl-popup-anchor-bottom-right .maplibregl-popup-tip { border-top-color: var(--panel); }
+  .pin-popup.maplibregl-popup-anchor-top .maplibregl-popup-tip,
+  .pin-popup.maplibregl-popup-anchor-top-left .maplibregl-popup-tip,
+  .pin-popup.maplibregl-popup-anchor-top-right .maplibregl-popup-tip { border-bottom-color: var(--panel); }
+  .pin-popup.maplibregl-popup-anchor-left .maplibregl-popup-tip { border-right-color: var(--panel); }
+  .pin-popup.maplibregl-popup-anchor-right .maplibregl-popup-tip { border-left-color: var(--panel); }
+  .pin-card-cover { width: 100%; height: 128px; object-fit: cover; display: block;
+    border-radius: 8px 8px 0 0; background: var(--thumb-bg); cursor: pointer; }
+  .pin-card-empty { height: 128px; display: flex; align-items: center; justify-content: center;
+    background: var(--thumb-bg); color: var(--muted); font-size: 12px; border-radius: 8px 8px 0 0; }
+  .pin-card-strip { display: flex; gap: 4px; overflow-x: auto; padding: 6px;
+    border-bottom: 1px solid var(--border); }
+  .pin-card-strip img { width: 40px; height: 40px; object-fit: cover; border-radius: 4px;
+    cursor: pointer; opacity: .6; flex-shrink: 0; }
+  .pin-card-strip img.active { opacity: 1; outline: 2px solid #2563eb; }
+  .pin-card-body { padding: 12px; }
+  .pin-card-caption { margin: 0 0 8px; font-size: 11px; color: var(--muted);
+    text-transform: uppercase; letter-spacing: .04em; font-weight: 500; }
+  .pin-card-title { margin: 0; font-size: 14px; font-weight: 600; }
+  .pin-card-note { margin: 2px 0 0; font-size: 12px; color: var(--muted);
+    display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .pin-card-actions { display: flex; justify-content: flex-end; padding-top: 8px; }
+  .pin-card-actions button { border: 1px solid var(--chip-border); background: var(--bg);
+    color: var(--text); border-radius: 6px; padding: 4px 12px; font-size: 12px; cursor: pointer; }
 </style>
 </head>
 <body>
@@ -200,12 +232,13 @@ function buildHtml(data: HtmlExportData): string {
   <span class="title">📍 Pinpic 地图相册</span>
   <span class="meta">${meta}</span>
   <span class="spacer"></span>
+  <button class="chip" id="sidebar-toggle" type="button">📷 照片</button>
   <div class="chips" id="album-chips"><span class="chips-label">相册</span></div>
   <div class="chips" id="basemap-chips"><span class="chips-label">底图</span></div>
   <button class="chip" id="theme-toggle" type="button">🌙 深色</button>
 </header>
 <div id="main">
-  <aside id="sidebar"></aside>
+  <aside id="sidebar" hidden></aside>
   <div id="map-wrap">
     <div id="map"></div>
     <div id="fallback" hidden></div>
@@ -258,7 +291,7 @@ function buildHtml(data: HtmlExportData): string {
   // ---- 零数据提示 ----
   if (!pins.length && !photos.length && !notes.length && !routes.length && !drawings.length) {
     document.getElementById('main').innerHTML =
-      '<div id="empty-tip"><h2>此导出没有任何数据</h2><p>该工作区还没有照片、图钉或标注。</p></div>';
+      '<div id="empty-tip"><h2>此导出没有任何数据</h2><p>该项目还没有照片、图钉或标注。</p></div>';
     initThemeToggle();
     return;
   }
@@ -308,6 +341,102 @@ function buildHtml(data: HtmlExportData): string {
     else if (e.key === 'ArrowLeft') stepLightbox(-1);
     else if (e.key === 'ArrowRight') stepLightbox(1);
   });
+
+  // ---- 图钉 rich popup（复刻应用内样式：封面 + 缩略图条 + 标题/备注 + 查看） ----
+  function openPinPopup(pin, list) {
+    if (!map || mapFailed) return;
+    if (popup) popup.remove();
+    var idx = 0;
+    var root = document.createElement('div');
+    root.className = 'pin-card';
+
+    function render() {
+      root.innerHTML = '';
+      var cur = list[idx];
+      if (cur) {
+        var cover = document.createElement('img');
+        cover.className = 'pin-card-cover';
+        cover.src = cur.thumbDataUrl;
+        cover.alt = pin.name || cur.originalName || '照片';
+        cover.onclick = function () { openLightbox(list, idx); };
+        root.appendChild(cover);
+      } else {
+        var ph = document.createElement('div');
+        ph.className = 'pin-card-empty';
+        ph.textContent = '暂无照片';
+        root.appendChild(ph);
+      }
+      if (list.length > 1) {
+        var strip = document.createElement('div');
+        strip.className = 'pin-card-strip';
+        list.forEach(function (p, i) {
+          var t = document.createElement('img');
+          t.src = p.thumbDataUrl;
+          t.alt = p.originalName || '照片';
+          t.className = i === idx ? 'active' : '';
+          t.onclick = function () { idx = i; render(); };
+          strip.appendChild(t);
+        });
+        root.appendChild(strip);
+      }
+      var body = document.createElement('div');
+      body.className = 'pin-card-body';
+      if (cur) {
+        var cap = document.createElement('p');
+        cap.className = 'pin-card-caption';
+        cap.textContent = fmtDate(cur.takenAt) +
+          (list.length > 1 ? ' · 第 ' + (idx + 1) + ' / ' + list.length + ' 张' : '');
+        body.appendChild(cap);
+      }
+      var note = (cur && cur.note && cur.note.trim()) || (pin.note && pin.note.trim()) || '';
+      if (pin.name) {
+        var h = document.createElement('h3');
+        h.className = 'pin-card-title';
+        h.textContent = pin.name;
+        body.appendChild(h);
+      }
+      if (note) {
+        var np = document.createElement('p');
+        np.className = 'pin-card-note';
+        np.textContent = note;
+        body.appendChild(np);
+      }
+      if (cur) {
+        var row = document.createElement('div');
+        row.className = 'pin-card-actions';
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.textContent = '查看';
+        btn.onclick = function () { openLightbox(list, idx); };
+        row.appendChild(btn);
+        body.appendChild(row);
+      }
+      root.appendChild(body);
+    }
+    render();
+    popup = new maplibregl.Popup({
+      closeButton: true,
+      maxWidth: 'none',
+      offset: 16,
+      className: 'pin-popup'
+    })
+      .setLngLat([pin.lng, pin.lat])
+      .setDOMContent(root)
+      .addTo(map);
+  }
+
+  // ---- 侧栏：默认折叠，头部「照片」按钮开关 ----
+  function initSidebarToggle() {
+    var btn = document.getElementById('sidebar-toggle');
+    var el = document.getElementById('sidebar');
+    if (!btn || !el) return;
+    btn.onclick = function () {
+      el.hidden = !el.hidden;
+      btn.classList.toggle('active', !el.hidden);
+      // 侧栏显隐改变地图容器尺寸，需要通知 maplibre 重排
+      if (map && mapReady && !mapFailed) map.resize();
+    };
+  }
 
   // ---- 侧栏：当前选中相册的照片 ----
   function currentAlbumName() {
@@ -596,11 +725,11 @@ function buildHtml(data: HtmlExportData): string {
         el.textContent = '📌';
         el.title = pin.name || '空图钉';
         var mk = new maplibregl.Marker({ element: el, anchor: 'center' }).setLngLat([pin.lng, pin.lat]).addTo(map);
-        el.addEventListener('click', function () {
-          if (popup) popup.remove();
-          var d = document.createElement('div');
-          d.textContent = (pin.name ? pin.name + '：' : '') + '空图钉（无照片）';
-          popup = new maplibregl.Popup({ closeButton: true }).setLngLat([pin.lng, pin.lat]).setDOMContent(d).addTo(map);
+        el.addEventListener('click', function (e) {
+          // 必须阻止冒泡：marker 在 canvasContainer 内，click 冒泡会触发地图 click，
+          // popup 的 closeOnClick 会把刚打开的 popup 立刻关掉（同 renderNoteMarkers）
+          e.stopPropagation();
+          openPinPopup(pin, []);
         });
         emptyPinMarkers.push(mk);
         return;
@@ -646,11 +775,16 @@ function buildHtml(data: HtmlExportData): string {
       } else {
         var list = photosOfPin(props.pinId);
         if (!list.length) return;
+        var pin = pinById[props.pinId];
         el.innerHTML = '<div class="marker-inner">' +
           '<img class="photo-marker" src="' + list[0].thumbDataUrl + '" />' +
           (props.count > 1 ? '<span class="count-badge">' + props.count + '</span>' : '') +
           '</div>';
-        el.addEventListener('click', function () { openLightbox(list, 0); });
+        el.addEventListener('click', function (e) {
+          // 同空图钉：阻止冒泡，否则 popup 被 closeOnClick 立刻关掉
+          e.stopPropagation();
+          openPinPopup(pin, list);
+        });
       }
       clusterMarkers.push(new maplibregl.Marker({ element: el, anchor: 'center' }).setLngLat(coords).addTo(map));
     });
@@ -829,6 +963,7 @@ function buildHtml(data: HtmlExportData): string {
   renderAlbumChips();
   renderBasemapChips();
   initThemeToggle();
+  initSidebarToggle();
   renderSidebar();
   initMap();
 })();

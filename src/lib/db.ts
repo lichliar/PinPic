@@ -65,12 +65,19 @@ export interface MapNote {
   createdAt: number;
 }
 
+/** 路网规划出行方式（OSRM profile）；缺省表示手绘直线 */
+export type RouteMode = "driving" | "walking" | "cycling";
+
 /** 路线：有序的途经点快照坐标（不引用图钉，图钉拖动不影响路线） */
 export interface TravelRoute {
   id: string;
   name: string;
   color: string;
   waypoints: [number, number][];
+  /** 路网规划的完整路径（非索引字段）；有值时连线/长度用它，途经点只作锚点 */
+  path?: [number, number][];
+  /** 规划时的出行方式；拖动途经点后按它重新规划，失败则退回直线 */
+  mode?: RouteMode;
   createdAt: number;
 }
 
@@ -111,13 +118,13 @@ export class PinpicDB extends Dexie {
   }
 }
 
-/** 数据库名由当前工作区决定（lib/workspaces.ts）；切换工作区即整页 reload */
-// 打开当前库之前，先清理"删除当前工作区"时登记的待删数据库
+/** 数据库名由当前项目决定（lib/workspaces.ts）；切换项目即整页 reload */
+// 打开当前库之前，先清理"删除当前项目"时登记的待删数据库
 processPendingDeletes();
 export const db = new PinpicDB(currentDbName());
 
 // 任何表的增删改都标记未保存更改（lib/dirty.ts），用于退出/切换时的保存提示。
-// 只挂在单例上：导入到新工作区用的是独立 PinpicDB 实例，不会误标脏。
+// 只挂在单例上：导入到新项目用的是独立 PinpicDB 实例，不会误标脏。
 for (const table of [db.pins, db.photos, db.albums, db.notes, db.routes, db.drawings]) {
   table.hook("creating", () => markDirty());
   table.hook("updating", () => markDirty());
